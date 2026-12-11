@@ -1,20 +1,17 @@
 import {
   ChecklistItem,
-  ComponentValuation,
+  EvaluatedPartRow,
   ExpertInsight,
-  ValuationAssumptions,
+  PartCondition,
+  SelectedPartRow,
+  ValuationSettings,
   ValuationSummary,
 } from '../types/hardware';
+import { HARDWARE_CATALOG } from './hardwareCatalog';
 
-export const DEFAULT_ASSUMPTIONS: ValuationAssumptions = {
+export const DEFAULT_SETTINGS: ValuationSettings = {
   usdRateToman: 292000,
-  ramGb: 12,
-  gpuStatus: 'unknown',
-  motherboardTier: 'h81',
-  monitorPanel: 'tn',
-  includeCase: false,
   bundleDiscountPct: 5,
-  excludedIds: [],
 };
 
 export function toToman(usd: number, rate: number): number {
@@ -33,249 +30,228 @@ export function formatUsd(usd: number): string {
   return `$${usd.toFixed(1)}`;
 }
 
-export function evaluateSystem(assumptions: ValuationAssumptions): ValuationSummary {
-  const ramSpecMap = {
-    8: { label: '۸ گیگابایت DDR3-1600 (تک یا دوال)', buy: [3.0, 4.2], sell: [4.5, 5.8], watts: 4 },
-    12: { label: '۱۲ گیگابایت DDR3 (۸+۴ گیگابایت Flex)', buy: [4.5, 6.0], sell: [6.2, 7.8], watts: 6 },
-    16: { label: '۱۶ گیگابایت DDR3-1600 (۸+۸ دوال چنل)', buy: [6.5, 8.5], sell: [8.8, 11.0], watts: 6 },
-  }[assumptions.ramGb];
+export function getConditionLabel(condition: PartCondition): string {
+  switch (condition) {
+    case 'new':
+      return 'نو (آکبند)';
+    case 'like_new':
+      return 'در حد نو';
+    case 'used':
+      return 'دست دوم';
+    case 'broken':
+      return 'خراب / اوراقی';
+  }
+}
 
-  const mbSpecMap = {
-    h81: {
-      label: 'ASUS سری اقتصادی چیپست H81 (سوکت LGA 1150)',
-      buy: [7.5, 10.0],
-      sell: [10.3, 12.8],
-      note: 'محدودیت ۲ اسلات رم و PCIe 2.0؛ بدون اسلات M.2 NVMe.',
-    },
-    b85: {
-      label: 'ASUS سری میان‌رده چیپست B85 / H97 (سوکت LGA 1150)',
-      buy: [9.5, 12.5],
-      sell: [12.8, 15.8],
-      note: 'دارای ۴ اسلات رم و مدار تغذیه بهتر نسبت به H81.',
-    },
-  }[assumptions.motherboardTier];
+function calculateMultipliers(
+  condition: PartCondition,
+  healthPct: number,
+  newMultiplier = 1.4,
+  brokenRatio = 0.12
+): { buyMult: number; sellMult: number } {
+  const h = Math.max(0, Math.min(100, healthPct));
 
-  const gpuSpecMap = {
-    clean: {
-      label: 'RX 580 8GB (کارکرد خانگی، پلمپ، دمای نرمال)',
-      buy: [62.0, 70.0],
-      sell: [72.0, 82.0],
-      risk: 'warning' as const,
-      riskNote: 'پشتیبانی درایور قدیمی (Legacy)؛ نیازمند پاور ۵۰۰ وات واقعی.',
-    },
-    unknown: {
-      label: 'RX 580 8GB (وضعیت نامشخص / احتمال کارکرد بالا)',
-      buy: [54.0, 63.0],
-      sell: [64.0, 74.0],
-      risk: 'warning' as const,
-      riskNote: 'پرفروش‌ترین کارت ماین‌شده بازار؛ تست FurMark و بررسی بایوس الزامی است.',
-    },
-    mined: {
-      label: 'RX 580 8GB (سابقه ماین یا نیازمند سرویس خمیر/فن)',
-      buy: [42.0, 52.0],
-      sell: [53.0, 62.0],
-      risk: 'critical' as const,
-      riskNote: 'افت قیمت جدی به‌دلیل استهلاک حافظه VRAM، خازن‌ها و فن‌ها.',
-    },
-  }[assumptions.gpuStatus];
-
-  const monitorSpecMap = {
-    tn: {
-      label: 'مانیتور ۲۴ اینچ Acer Full HD (پنل TN اداری)',
-      buy: [12.0, 15.5],
-      sell: [16.0, 20.0],
-      note: 'مناسب کاربری روزمره و گیم سبک؛ زاویه دید محدودتر نسبت به IPS.',
-    },
-    ips: {
-      label: 'مانیتور ۲۴ اینچ Acer Full HD (پنل IPS یا پایه آسانسوری)',
-      buy: [15.5, 19.5],
-      sell: [20.5, 24.5],
-      note: 'دقت رنگ و زاویه دید بهتر؛ نقدشوندگی بالاتر در بازار خانگی.',
-    },
-  }[assumptions.monitorPanel];
-
-  const rawItems: Omit<ComponentValuation, 'included'>[] = [
-    {
-      id: 'gpu',
-      name: 'کارت گرافیک RX 580 8GB',
-      specLabel: gpuSpecMap.label,
-      category: 'گرافیک',
-      buyUsdMin: gpuSpecMap.buy[0],
-      buyUsdMax: gpuSpecMap.buy[1],
-      sellUsdMin: gpuSpecMap.sell[0],
-      sellUsdMax: gpuSpecMap.sell[1],
-      riskLevel: gpuSpecMap.risk,
-      riskNote: gpuSpecMap.riskNote,
-      technicalNote: 'معماری Polaris، ۸ گیگابایت GDDR5، مصرف پیک ~۱۸۵ تا ۲۱۰ وات (کانکتور 8-pin).',
-      estimatedWatts: 200,
-    },
-    {
-      id: 'monitor',
-      name: 'مانیتور ۲۴ اینچ Acer',
-      specLabel: monitorSpecMap.label,
-      category: 'نمایشگر',
-      buyUsdMin: monitorSpecMap.buy[0],
-      buyUsdMax: monitorSpecMap.buy[1],
-      sellUsdMin: monitorSpecMap.sell[0],
-      sellUsdMax: monitorSpecMap.sell[1],
-      riskLevel: 'nominal',
-      riskNote: 'تست پیکسل سوخته، هاله سفید (Backlight Bleed) و سلامت پورت HDMI/DVI ضروری است.',
-      technicalNote: monitorSpecMap.note,
-      estimatedWatts: 0,
-    },
-    {
-      id: 'motherboard',
-      name: 'مادربرد ASUS (نسل ۴)',
-      specLabel: mbSpecMap.label,
-      category: 'مادربرد',
-      buyUsdMin: mbSpecMap.buy[0],
-      buyUsdMax: mbSpecMap.buy[1],
-      sellUsdMin: mbSpecMap.sell[0],
-      sellUsdMax: mbSpecMap.sell[1],
-      riskLevel: 'nominal',
-      riskNote: 'بررسی سلامت پین‌های سوکت LGA 1150، پورت‌های USB، صدا و اسلات PCIe.',
-      technicalNote: mbSpecMap.note,
-      estimatedWatts: 30,
-    },
-    {
-      id: 'cpu',
-      name: 'پردازنده Intel Core i5-4690S',
-      specLabel: 'نسل ۴ هاسول، ۴ هسته / ۴ رشته، ۳.۲ تا ۳.۹ گیگاهرتز',
-      category: 'پردازنده',
-      buyUsdMin: 6.8,
-      buyUsdMax: 8.6,
-      sellUsdMin: 8.8,
-      sellUsdMax: 10.6,
-      riskLevel: 'warning',
-      riskNote: 'نسخه کم‌مصرف (65W)؛ در بازی‌های CPU-محور جدید با RX 580 گلوگاه ایجاد می‌کند.',
-      technicalNote: 'پایان عمر پلتفرم در ویندوز ۱۱ رسمی؛ مناسب کاربری روزمره، اداری و بازی‌های سبک‌تر.',
-      estimatedWatts: 65,
-    },
-    {
-      id: 'psu',
-      name: 'پاور Green 430W',
-      specLabel: 'منبع تغذیه ۴۳۰ وات گرین (احتمالاً سری HE / EU / EUD)',
-      category: 'تغذیه',
-      buyUsdMin: 4.8,
-      buyUsdMax: 7.2,
-      sellUsdMin: 7.4,
-      sellUsdMax: 10.4,
-      riskLevel: 'critical',
-      riskNote: 'برای RX 580 لب‌مرز و پرریسک است؛ در صورت قدیمی بودن سری، تعویض با ۵۳۰–۵۵۰ وات توصیه می‌شود.',
-      technicalNote: 'توان خروجی واقعی ریل 12V حدود ۳۶۰ تا ۳۸۰ وات؛ پلمپ بودن و تست ولتاژ زیر بار حیاتی است.',
-      estimatedWatts: 0,
-    },
-    {
-      id: 'hdd',
-      name: 'هارد WD Blue 1TB',
-      specLabel: 'هارد دیسک مکانیکی ۳.۵ اینچ ۱ ترابایت وسترن بلو',
-      category: 'ذخیره‌سازی',
-      buyUsdMin: 5.5,
-      buyUsdMax: 7.2,
-      sellUsdMin: 7.5,
-      sellUsdMax: 9.3,
-      riskLevel: 'nominal',
-      riskNote: 'تنها در صورت سلامت ۱۰۰٪ (Hard Disk Sentinel) و بدون بدسکتور ارزش کامل دارد.',
-      technicalNote: '۷۲۰۰ دور SATA III؛ مناسب آرشیو فایل و دیتا در کنار SSD.',
-      estimatedWatts: 10,
-    },
-    {
-      id: 'ram',
-      name: `رم ${assumptions.ramGb} گیگابایت DDR3`,
-      specLabel: ramSpecMap.label,
-      category: 'حافظه',
-      buyUsdMin: ramSpecMap.buy[0],
-      buyUsdMax: ramSpecMap.buy[1],
-      sellUsdMin: ramSpecMap.sell[0],
-      sellUsdMax: ramSpecMap.sell[1],
-      riskLevel: assumptions.ramGb === 12 ? 'warning' : 'nominal',
-      riskNote:
-        assumptions.ramGb === 12
-          ? 'چیدمان ۸+۴ گیگابایت به صورت نامتقارن (Flex Mode) کار می‌کند و در مادربرد ۲ اسلاته جای ارتقا نمی‌گذارد.'
-          : 'بررسی تطابق فرکانس و تایمینگ ماژول‌ها در بایوس.',
-      technicalNote: 'حافظه DDR3 با فرکانس ۱۳۳۳ یا ۱۶۰۰ مگاهرتز؛ قیمت ماژول ۴ گیگ بسیار پایین‌تر از نصف ۸ گیگ است.',
-      estimatedWatts: ramSpecMap.watts,
-    },
-    {
-      id: 'ssd',
-      name: 'حافظه SSD 128GB',
-      specLabel: 'درایو حالت جامد ۲.۵ اینچ SATA با ظرفیت ۱۲۸ گیگابایت',
-      category: 'ذخیره‌سازی',
-      buyUsdMin: 3.1,
-      buyUsdMax: 4.2,
-      sellUsdMin: 4.4,
-      sellUsdMax: 5.8,
-      riskLevel: 'nominal',
-      riskNote: 'ظرفیت ۱۲۸ گیگابایت صرفاً برای ویندوز و برنامه‌های پایه کافی است؛ درصد سلامت بررسی شود.',
-      technicalNote: 'رابط SATA 6Gb/s؛ وجود SSD برای روان بودن سیستم حیاتی است.',
-      estimatedWatts: 4,
-    },
-    {
-      id: 'keyboard',
-      name: 'کیبورد TSCO RGB',
-      specLabel: 'صفحه‌کلید ممبرین نورپردازی‌شده تسکو (مدل اقتصادی)',
-      category: 'جانبی',
-      buyUsdMin: 1.4,
-      buyUsdMax: 2.1,
-      sellUsdMin: 2.2,
-      sellUsdMax: 3.1,
-      riskLevel: 'nominal',
-      riskNote: 'قطعه جانبی کم‌ارزش؛ در خرید یکجا معمولاً اشانتیون یا با قیمت نمادین حساب می‌شود.',
-      technicalNote: 'تست سلامت تمام کلیدها، سیم و نورپس‌زمینه.',
-      estimatedWatts: 2,
-    },
-  ];
-
-  if (assumptions.includeCase) {
-    rawItems.push({
-      id: 'case',
-      name: 'قاب کیس + فن و کابل‌ها',
-      specLabel: 'کیس استاندارد ATX/mATX دست‌دوم همراه خنک‌کننده ساده',
-      category: 'بدنه',
-      buyUsdMin: 2.0,
-      buyUsdMax: 3.5,
-      sellUsdMin: 3.5,
-      sellUsdMax: 5.5,
-      riskLevel: 'nominal',
-      riskNote: 'در لیست اولیه ذکر نشده بود؛ در صورت وجود کیس گیمینگ شیشه‌ای قیمت بالاتر می‌رود.',
-      technicalNote: 'گردش هوای مناسب برای دفع حرارت بالای RX 580 ضروری است.',
-      estimatedWatts: 5,
-    });
+  if (condition === 'new') {
+    const scale = 0.92 + 0.08 * (h / 100);
+    return {
+      buyMult: newMultiplier * 0.95 * scale,
+      sellMult: newMultiplier * scale,
+    };
   }
 
-  const items: ComponentValuation[] = rawItems.map((item) => ({
-    ...item,
-    included: !assumptions.excludedIds.includes(item.id),
-  }));
+  if (condition === 'like_new') {
+    const scale = 1.05 + 0.14 * (h / 100);
+    return {
+      buyMult: scale,
+      sellMult: scale * 1.03,
+    };
+  }
 
-  const activeItems = items.filter((item) => item.included);
-  const rawBuyUsdMin = activeItems.reduce((sum, i) => sum + i.buyUsdMin, 0);
-  const rawBuyUsdMax = activeItems.reduce((sum, i) => sum + i.buyUsdMax, 0);
+  if (condition === 'used') {
+    // At 85% health -> ~1.00; drops steadily as health falls below 85%
+    const buyScale = Math.max(0.35, Math.min(1.06, 0.32 + 0.8 * (h / 100)));
+    const sellScale = Math.max(0.4, Math.min(1.06, 0.36 + 0.75 * (h / 100)));
+    return {
+      buyMult: buyScale,
+      sellMult: sellScale,
+    };
+  }
 
-  const discountFactor = 1 - assumptions.bundleDiscountPct / 100;
+  // 'broken': scrap / repair parts value
+  const salvageFactor = brokenRatio * (0.4 + 0.6 * (Math.min(h, 60) / 60));
+  return {
+    buyMult: Math.max(0.02, salvageFactor),
+    sellMult: Math.max(0.04, salvageFactor * 1.35),
+  };
+}
+
+export function evaluateParts(
+  selectedRows: SelectedPartRow[],
+  settings: ValuationSettings
+): ValuationSummary {
+  const rows: EvaluatedPartRow[] = selectedRows.map((row) => {
+    const model = HARDWARE_CATALOG.find((m) => m.id === row.modelId);
+    const isCustom = row.modelId === 'custom' || !model;
+
+    const baseBuyMin = isCustom ? (row.customBaseBuyUsd ?? 10) * 0.9 : model.baseUsedBuyUsd[0];
+    const baseBuyMax = isCustom ? (row.customBaseBuyUsd ?? 10) * 1.1 : model.baseUsedBuyUsd[1];
+    const baseSellMin = isCustom ? (row.customBaseBuyUsd ?? 10) * 1.15 : model.baseUsedSellUsd[0];
+    const baseSellMax = isCustom ? (row.customBaseBuyUsd ?? 10) * 1.35 : model.baseUsedSellUsd[1];
+
+    const { buyMult, sellMult } = calculateMultipliers(
+      row.condition,
+      row.healthPct,
+      model?.newMultiplier ?? 1.38,
+      model?.brokenRatio ?? 0.12
+    );
+
+    const buyUsdMin = Number((baseBuyMin * buyMult).toFixed(2));
+    const buyUsdMax = Number((baseBuyMax * buyMult).toFixed(2));
+    const sellUsdMin = Number((baseSellMin * sellMult).toFixed(2));
+    const sellUsdMax = Number((baseSellMax * sellMult).toFixed(2));
+
+    const buyTomanMin = toToman(buyUsdMin, settings.usdRateToman);
+    const buyTomanMax = toToman(buyUsdMax, settings.usdRateToman);
+    const sellTomanMin = toToman(sellUsdMin, settings.usdRateToman);
+    const sellTomanMax = toToman(sellUsdMax, settings.usdRateToman);
+
+    let riskLevel: EvaluatedPartRow['riskLevel'] = 'nominal';
+    let riskNote = model?.defaultNote ?? 'قطعه سفارشی اضافه شده توسط کاربر.';
+
+    if (row.condition === 'broken') {
+      riskLevel = 'critical';
+      riskNote = 'این قطعه در وضعیت خراب/معیوب انتخاب شده و فقط ارزش اوراقی یا قطعات یدکی دارد.';
+    } else if (row.healthPct < 65) {
+      riskLevel = 'critical';
+      riskNote = `سلامت ${row.healthPct}٪ بسیار پایین است و ریسک خرابی زودهنگام یا هزینه تعمیر دارد.`;
+    } else if (row.healthPct < 80 || row.modelId === 'gpu-rx580-8g' || row.modelId === 'psu-green-430') {
+      riskLevel = 'warning';
+    }
+
+    return {
+      ...row,
+      displayName: isCustom ? row.customName?.trim() || 'قطعه سفارشی' : model.name,
+      specLabel: isCustom ? `${row.categoryLabel} · تعریف‌شده توسط کاربر` : model.specLabel,
+      buyUsdMin,
+      buyUsdMax,
+      sellUsdMin,
+      sellUsdMax,
+      buyTomanMin,
+      buyTomanMax,
+      sellTomanMin,
+      sellTomanMax,
+      estimatedWatts: row.condition === 'broken' ? 0 : (model?.estimatedWatts ?? 10),
+      riskLevel,
+      riskNote,
+    };
+  });
+
+  const activeRows = rows.filter((r) => r.included);
+
+  const rawBuyUsdMin = activeRows.reduce((s, r) => s + r.buyUsdMin, 0);
+  const rawBuyUsdMax = activeRows.reduce((s, r) => s + r.buyUsdMax, 0);
+
+  const discountFactor = 1 - settings.bundleDiscountPct / 100;
   const finalBuyUsdMin = rawBuyUsdMin * discountFactor;
   const finalBuyUsdMax = rawBuyUsdMax * discountFactor;
 
-  const sellUsdMin = activeItems.reduce((sum, i) => sum + i.sellUsdMin, 0);
-  const sellUsdMax = activeItems.reduce((sum, i) => sum + i.sellUsdMax, 0);
+  const sellUsdMin = activeRows.reduce((s, r) => s + r.sellUsdMin, 0);
+  const sellUsdMax = activeRows.reduce((s, r) => s + r.sellUsdMax, 0);
 
-  const buyTomanMin = toToman(finalBuyUsdMin, assumptions.usdRateToman);
-  const buyTomanMax = toToman(finalBuyUsdMax, assumptions.usdRateToman);
-  const sellTomanMin = toToman(sellUsdMin, assumptions.usdRateToman);
-  const sellTomanMax = toToman(sellUsdMax, assumptions.usdRateToman);
+  const buyTomanMin = toToman(finalBuyUsdMin, settings.usdRateToman);
+  const buyTomanMax = toToman(finalBuyUsdMax, settings.usdRateToman);
+  const sellTomanMin = toToman(sellUsdMin, settings.usdRateToman);
+  const sellTomanMax = toToman(sellUsdMax, settings.usdRateToman);
 
-  const estimatedPeakWatts = activeItems.reduce((sum, i) => sum + i.estimatedWatts, 0);
-  const psuActive = activeItems.some((i) => i.id === 'psu');
-  const gpuActive = activeItems.some((i) => i.id === 'gpu');
-  const psuRatedWatts = 430;
-  const psuWarningActive = psuActive && gpuActive;
+  // Compatibility checks across active rows
+  const compatibilityWarnings: string[] = [];
+  let hasCriticalWarning = false;
 
-  const psuHeadroomNote = psuWarningActive
-    ? `مصرف پیک تخمینی قطعات ~${estimatedPeakWatts} وات است؛ پاور ۴۳۰ وات مستعمل روی ریل ۱۲ ولت حاشیه امن ندارد.`
-    : `مصرف پیک تخمینی قطعات فعال ~${estimatedPeakWatts} وات برآورد می‌شود.`;
+  const activeCpuRow = activeRows.find((r) => r.category === 'cpu');
+  const activeMbRow = activeRows.find((r) => r.category === 'motherboard');
+  const activeRamRow = activeRows.find((r) => r.category === 'ram');
+  const activePsuRow = activeRows.find((r) => r.category === 'psu');
+  const activeGpuRow = activeRows.find((r) => r.category === 'gpu');
+
+  const cpuModel = HARDWARE_CATALOG.find((m) => m.id === activeCpuRow?.modelId);
+  const mbModel = HARDWARE_CATALOG.find((m) => m.id === activeMbRow?.modelId);
+  const ramModel = HARDWARE_CATALOG.find((m) => m.id === activeRamRow?.modelId);
+  const psuModel = HARDWARE_CATALOG.find((m) => m.id === activePsuRow?.modelId);
+
+  if (
+    cpuModel?.platform &&
+    mbModel?.platform &&
+    cpuModel.platform !== 'any' &&
+    mbModel.platform !== 'any' &&
+    cpuModel.platform !== mbModel.platform
+  ) {
+    hasCriticalWarning = true;
+    compatibilityWarnings.push(
+      `عدم تطابق سوکت: پردازنده «${cpuModel.name}» با مادربرد «${mbModel.name}» هم‌سوکت نیست.`
+    );
+  }
+
+  if (
+    ramModel?.memoryType &&
+    mbModel?.memoryType &&
+    ramModel.memoryType !== 'any' &&
+    mbModel.memoryType !== 'any' &&
+    ramModel.memoryType !== mbModel.memoryType
+  ) {
+    hasCriticalWarning = true;
+    compatibilityWarnings.push(
+      `عدم تطابق نسل رم: «${ramModel.name}» روی مادربرد «${mbModel.name}» نصب نمی‌شود.`
+    );
+  }
+
+  const estimatedPeakWatts = activeRows.reduce((s, r) => s + r.estimatedWatts, 0);
+  const psuRatedWatts = psuModel?.psuRatedWatts ?? 0;
+
+  if (activePsuRow) {
+    if (activePsuRow.condition === 'broken') {
+      hasCriticalWarning = true;
+      compatibilityWarnings.push(
+        `پاور انتخاب‌شده («${activePsuRow.displayName}») خراب است؛ سیستم بدون تعویض پاور روشن نمی‌شود.`
+      );
+    } else if (psuRatedWatts > 0 && estimatedPeakWatts > psuRatedWatts * 0.72) {
+      hasCriticalWarning = estimatedPeakWatts > psuRatedWatts * 0.85;
+      compatibilityWarnings.push(
+        `حاشیه توان پاور لب‌مرز است: مصرف پیک سیستم ~${estimatedPeakWatts} وات در برابر پاور ${psuRatedWatts} وات (به‌ویژه در صورت کارکرد بالا افت خازن ریسک خاموشی دارد).`
+      );
+    }
+  }
+
+  const brokenItems = activeRows.filter((r) => r.condition === 'broken');
+  if (brokenItems.length > 0) {
+    hasCriticalWarning = true;
+    compatibilityWarnings.push(
+      `${brokenItems.length} قطعه در وضعیت خراب/اوراقی قرار دارد (${brokenItems.map((b) => b.displayName).join('، ')})؛ هزینه تعمیر یا جایگزینی در معامله لحاظ شود.`
+    );
+  }
+
+  const lowHealthItems = activeRows.filter(
+    (r) => r.condition !== 'broken' && r.healthPct < 70
+  );
+  if (lowHealthItems.length > 0) {
+    compatibilityWarnings.push(
+      `سلامت پایین در ${lowHealthItems.map((l) => `${l.displayName} (${l.healthPct}٪)`).join('، ')} باعث افت قیمت و ریسک خرابی است.`
+    );
+  }
+
+  if (activeGpuRow?.modelId === 'gpu-rx580-8g' && activeGpuRow.condition !== 'new') {
+    compatibilityWarnings.push(
+      'کارت RX 580 8GB بیشترین احتمال سابقه ماین در بازار ایران را دارد؛ تست ۱۵ دقیقه‌ای FurMark و بررسی بایوس اصلی الزامی است.'
+    );
+  }
+
+  const averageHealthPct =
+    activeRows.length > 0
+      ? Math.round(activeRows.reduce((s, r) => s + r.healthPct, 0) / activeRows.length)
+      : 0;
 
   const insights = buildInsights(
-    assumptions,
+    activeRows,
+    settings,
     buyTomanMin,
     buyTomanMax,
     sellTomanMin,
@@ -284,13 +260,15 @@ export function evaluateSystem(assumptions: ValuationAssumptions): ValuationSumm
     finalBuyUsdMax,
     sellUsdMin,
     sellUsdMax,
-    estimatedPeakWatts
+    estimatedPeakWatts,
+    psuRatedWatts,
+    compatibilityWarnings,
+    hasCriticalWarning,
+    averageHealthPct
   );
 
   return {
-    items,
-    rawBuyUsdMin,
-    rawBuyUsdMax,
+    rows,
     finalBuyUsdMin,
     finalBuyUsdMax,
     sellUsdMin,
@@ -301,14 +279,16 @@ export function evaluateSystem(assumptions: ValuationAssumptions): ValuationSumm
     sellTomanMax,
     estimatedPeakWatts,
     psuRatedWatts,
-    psuHeadroomNote,
-    psuWarningActive,
+    compatibilityWarnings,
+    hasCriticalWarning,
+    averageHealthPct,
     insights,
   };
 }
 
 function buildInsights(
-  assumptions: ValuationAssumptions,
+  activeRows: EvaluatedPartRow[],
+  settings: ValuationSettings,
   buyTomanMin: number,
   buyTomanMax: number,
   sellTomanMin: number,
@@ -317,114 +297,123 @@ function buildInsights(
   buyUsdMax: number,
   sellUsdMin: number,
   sellUsdMax: number,
-  peakWatts: number
+  peakWatts: number,
+  psuWatts: number,
+  warnings: string[],
+  hasCritical: boolean,
+  avgHealth: number
 ): ExpertInsight[] {
-  const gpuText =
-    assumptions.gpuStatus === 'mined'
-      ? 'وضعیت کارت با فرض سابقه ماین/سرویس لحاظ شده که افت شدید ارزش خرید و فروش ایجاد می‌کند.'
-      : assumptions.gpuStatus === 'clean'
-        ? 'با فرض سلامت پلمپ و استفاده خانگی، RX 580 8GB در سقف بازار معامله می‌شود.'
-        : 'به‌دلیل مشخص نبودن سابقه ماین RX 580 8GB، ارزش‌گذاری محتاطانه میانه در نظر گرفته شده است.';
+  const brokenCount = activeRows.filter((r) => r.condition === 'broken').length;
+  const newCount = activeRows.filter((r) => r.condition === 'new' || r.condition === 'like_new').length;
+  const topPart = [...activeRows].sort((a, b) => b.sellTomanMax - a.sellTomanMax)[0];
 
   return [
     {
       id: 'engineer',
       roleTitle: 'مهندس کامپیوتر',
-      groupLabel: 'تحلیل فنی و سازگاری',
+      groupLabel: 'سازگاری فنی و توان سیستم',
       summary:
-        'پلتفرم نسل ۴ اینتل (LGA 1150) با وجود قدیمی بودن، برای کاربری اداری، وب‌گردی و گیمینگ سبک Full HD همچنان هم‌خوانی پایه دارد؛ اما دو ایراد مهندسی جدی در این ترکیب دیده می‌شود.',
-      keyPoints: [
-        `نارسایی توان پاور: پردازنده Core i5-4690S کم‌مصرف (۶۵ وات) است، اما کارت RX 580 8GB در پیک بازی تا ۲۰۰ وات مصرف دارد و مجموع مصرف سیستم (~${peakWatts} وات) برای پاور Green 430W قدیمی لب‌مرز و ناامن است (نیاز واقعی: ۵۰۰ تا ۵۵۰ وات با کانکتور 8-pin استاندارد).`,
-        assumptions.ramGb === 12
-          ? 'چیدمان رم ۱۲ گیگابایت (۸+۴) به‌صورت Flex Mode کار می‌کند؛ در مادربرد H81 دو اسلاته، برای ارتقا به ۱۶ گیگابایت ناچار به فروش ماژول ۴ گیگ هستید.'
-          : `ظرفیت رم روی ${assumptions.ramGb} گیگابایت DDR3 تنظیم شده که برای پلتفرم LGA 1150 وضعیت پایداری دارد.`,
-        'گلوگاه پردازنده و حافظه: ۴ هسته / ۴ رشته نسل ۴ در بازی‌های جدیدتر مانع رسیدن RX 580 به حداکثر فریم می‌شود و SSD ۱۲۸ گیگابایتی تنها ظرفیت سیستم‌عامل و یکی دو نرم‌افزار را دارد.',
-      ],
-      verdictBadgeText: 'نیازمند ارتقای پاور',
-      verdictTone: 'warning',
+        warnings.length === 0
+          ? `ترکیب ${activeRows.length} قطعه انتخاب‌شده از نظر سوکت، نسل رم و توان تغذیه (~${peakWatts} وات در برابر پاور ${psuWatts || 'نامشخص'} وات) هماهنگ و استاندارد است.`
+          : `در بررسی مهندسی ${activeRows.length} قطعه فعال، ${warnings.length} مورد ناسازگاری یا هشدار فنی شناسایی شد که روی پایداری سیستم اثر مستقیم دارد.`,
+      keyPoints:
+        warnings.length > 0
+          ? warnings.slice(0, 3)
+          : [
+              `مصرف پیک تخمینی سیستم حدود ${peakWatts} وات است و حاشیه اطمینان تغذیه مناسب ارزیابی می‌شود.`,
+              'سوکت پردازنده، چیپست مادربرد و نوع حافظه رم با هم تطابق کامل دارند.',
+              'برای بیشینه سرعت سیستم‌عامل و نرم‌افزارها، نصب ویندوز روی درایو SSD ضروری است.',
+            ],
+      verdictBadgeText: hasCritical ? 'نیازمند اصلاح فنی' : warnings.length > 0 ? 'دارای هشدار مهندسی' : 'سازگاری کامل',
+      verdictTone: hasCritical ? 'critical' : warnings.length > 0 ? 'warning' : 'nominal',
     },
     {
       id: 'hardware',
       roleTitle: 'متخصص سخت‌افزارشناسی',
-      groupLabel: 'ریسک استهلاک و عیب‌یابی',
-      summary:
-        'مهم‌ترین ریسک فنی کل سیستم، کارت گرافیک RX 580 8GB و منبع تغذیه ۴۳۰ وات مستعمل است؛ هر دو قطعه بیشترین سهم خرابی پنهان در معاملات دست‌دوم ایران را دارند.',
+      groupLabel: 'سلامت قطعات و استهلاک',
+      summary: `میانگین سلامت ثبت‌شده برای مجموعه انتخابی ${avgHealth}٪ است (${brokenCount} قطعه خراب و ${newCount} قطعه نو یا در حد نو).`,
       keyPoints: [
-        `کارت RX 580 8GB (معماری Polaris): پرماین‌ترین کارت بازار ایران است و پشتیبانی درایور رسمی AMD برای آن متوقف شده. ${gpuText}`,
-        'خازن‌های پاور Green 430W پس از ۷ تا ۱۰ سال کارکرد دچار افت ظرفیت و ریپل ولتاژ می‌شوند؛ روی سیستم دارای کارت ۱۸۵ واتی، احتمال ریستارت ناگهانی زیر بار گرافیکی وجود دارد.',
-        'سلامت هارد WD Blue 1TB و SSD 128GB باید با نرم‌افزارهای تست SMART بررسی شود؛ مانیتور ۲۴ اینچ Acer نیز مستعد پیکسل‌سوختگی، زردی پنل یا خرابی بک‌لایت است.',
+        brokenCount > 0
+          ? `وجود ${brokenCount} قطعه خراب ریسک عیب پنهان در سایر بخش‌ها (به‌خصوص مادربرد و پاور) را بالا می‌برد؛ تست با قطعه سالم جایگزین الزامی است.`
+          : 'هیچ قطعه خرابی در سبد انتخابی نیست، با این حال تست فشار دما و سلامت دیسک‌ها قبل از تسویه حساب واجب است.',
+        'کاهش سلامت زیر ۸۰٪ در دیسک‌های ذخیره‌سازی (HDD/SSD) یا کارت گرافیک مستقیماً افت قیمت شدید ایجاد می‌کند.',
+        'برای قطعات کارکرده بالای ۳ سال، تعویض خمیر سیلیکون پردازنده و گرافیک در هزینه نگهداری لحاظ شود.',
       ],
-      verdictBadgeText: assumptions.gpuStatus === 'mined' ? 'ریسک استهلاک بالا' : 'تست سنگین الزامی',
-      verdictTone: assumptions.gpuStatus === 'mined' ? 'critical' : 'warning',
+      verdictBadgeText: brokenCount > 0 ? `${brokenCount} قطعه معیوب` : `میانگین سلامت ${avgHealth}٪`,
+      verdictTone: brokenCount > 0 || avgHealth < 70 ? 'critical' : avgHealth < 85 ? 'warning' : 'nominal',
     },
     {
       id: 'importer',
       roleTitle: 'دلال و واردکننده قطعات',
-      groupLabel: 'عرضه و بازار استوک',
-      summary:
-        'در بازار وارداتی و استوک تهران (ولیعصر/ایران)، قطعات نسل ۴ اینتل و مانیتورهای استوک ۲۴ اینچ وفور بالایی دارند، اما RX 580 8GB تمیز به دلیل نسبت قیمت به عملکرد همچنان قطعه کلیدی و پول‌ساز این کیس است.',
+      groupLabel: 'وزن قیمتی و عرضه بازار',
+      summary: topPart
+        ? `بیشترین وزن ریالی این سبد مربوط به «${topPart.displayName}» است و نوسان عرضه این قطعه در بازار استوک جهت قیمت کل معامله را تعیین می‌کند.`
+        : 'قطعه‌ای برای تحلیل بازار انتخاب نشده است.',
       keyPoints: [
-        'نرخ جایگزینی: باندل نسل ۴ بدون گرافیک قیمت پایینی دارد زیرا کیس‌های استوک اداری HP و Dell نسل ۴ و ۶ وارداتی رقابت شدیدی با آن دارند.',
-        'حدود ۵۰ تا ۵۵ درصد کل ارزش ریالی این مجموعه فقط مربوط به کارت RX 580 8GB است؛ نوسان قیمت تکی این کارت کل معامله را جابه‌جا می‌کند.',
-        'مانیتور استوک ۲۴ اینچ برند Acer بسته به پنل (TN یا IPS) و پایه فابریک، با حاشیه سود ثابت و عرضه فراوان در بازار یافت می‌شود.',
+        'قطعات نو و در حد نو با جعبه و گارانتی شرکتی معتبر در ایران سریع‌تر با نرخ نزدیک به کف قیمت وارداتی جایگزین می‌شوند.',
+        'قطعات خراب و اوراقی صرفاً برای تعمیرکاران برد و تأمین قطعات یدکی (هیت‌سینک، فن، چیپ حافظه) ارزش معامله دارند.',
+        'در معاملات چندقطعه‌ای، فروش تکی قطعات پرفروش مثل کارت گرافیک و مانیتور حاشیه سود بالاتری از فروش یکجا دارد.',
       ],
-      verdictBadgeText: '۵۰٪ ارزش در گرافیک',
+      verdictBadgeText: topPart ? `محور ارزش: ${topPart.categoryLabel}` : 'بدون قطعه',
       verdictTone: 'nominal',
     },
     {
       id: 'fx',
       roleTitle: 'صراف و تحلیل‌گر نرخ ارز',
-      groupLabel: 'مبنای تسعیر دلار و تومان',
-      summary: `بر اساس نرخ مرجع تنظیم‌شده (${formatToman(assumptions.usdRateToman)} تومان به ازای هر دلار)، ارزش واقعی مجموعه بر پایه فرمول قیمت دلاری بازار دست‌دوم × نرخ آزاد محاسبه شده است.`,
+      groupLabel: 'تسعیر دلار و ریال',
+      summary: `تمامی مبالغ این سبد با نرخ دلار آزاد ${formatToman(settings.usdRateToman)} تومان (${formatToman(settings.usdRateToman * 10)} ریال) و ضریب وضعیت هر قطعه محاسبه شده است.`,
       keyPoints: [
-        `فرمول تبدیل: ارزش تومانی = ارزش دلاری قطعه × ${formatToman(assumptions.usdRateToman)} (و معادل ریالی = مبلغ تومان × ۱۰).`,
-        `ارزش دلاری کل خرید: ${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)} (معادل ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان).`,
-        `ارزش دلاری کل فروش مصرف‌کننده: ${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)} (معادل ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان).`,
+        `فرمول تبدیل: ارزش دلاری تعدیل‌شده (بر اساس وضعیت و درصد سلامت) × ${formatToman(settings.usdRateToman)} تومان.`,
+        `جمع خرید دلاری: ${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)} (معادل ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان).`,
+        `جمع فروش مصرف‌کننده: ${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)} (معادل ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان).`,
       ],
-      verdictBadgeText: `مبنا: ${formatToman(assumptions.usdRateToman)} ت`,
+      verdictBadgeText: `دلار ${formatToman(settings.usdRateToman)} ت`,
       verdictTone: 'nominal',
     },
     {
       id: 'buyer',
       roleTitle: 'خریدار حرفه‌ای',
-      groupLabel: 'چانه‌زنی و حفظ سرمایه',
-      summary:
-        'با توجه به ریسک ماین شدن RX 580، کم بودن توان پاور ۴۳۰ وات، نداشتن کارتن/گارانتی و نامتقارن بودن رم ۱۲ گیگ، خریدار حرفه‌ای باید هزینه اصلاح پاور و ریسک تست را از قیمت کسر کند.',
+      groupLabel: 'چانه‌زنی و مدیریت ریسک',
+      summary: `با اعمال ${settings.bundleDiscountPct}٪ تخفیف معامله یکجا، سقف منطقی خرید برای این ترکیب ${formatToman(buyTomanMax)} تومان است.`,
       keyPoints: [
-        `با اعمال ${assumptions.bundleDiscountPct}٪ تخفیف خرید یکجا، کف و سقف خرید منطقی بین ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان قرار می‌گیرد.`,
-        'هزینه پنهان خریدار: تعویض پاور ۴۳۰ با ۵۳۰ وات (~۱.۵ تا ۲ میلیون تومان مابه‌التفاوت)، تعویض خمیر سیلیکون گرافیک و پردازنده، و در صورت نبود قاب کیس، تهیه کیس مناسب.',
-        'نکته مذاکره: فروشنده معمولاً قیمت قطعات را جداگانه جمع می‌زند؛ تکیه روی ناسازگاری توان پاور با گرافیک و ریسک نسل ۴ بهترین ابزار برای رسیدن به کف خرید است.',
+        `کف و سقف خرید پیشنهادی: ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان.`,
+        brokenCount > 0
+          ? 'برای قطعات خراب فقط ارزش اسقاط/اوراقی پرداخت کنید و ریسک غیرقابل‌تعمیر بودن کامل آن‌ها را در نظر بگیرید.'
+          : 'از هر قطعه با سلامت زیر ۸۵٪ یا بدون جعبه و گارانتی، ابزار چانه‌زنی برای نزدیک شدن به کف بازه خرید استفاده کنید.',
+        'هزینه‌های جانبی پس از خرید (سرویس پاور، تعویض خمیر یا ارتقای رم/SSD) را پیش از پیشنهاد قیمت نهایی کسر کنید.',
       ],
-      verdictBadgeText: 'خرید هوشمند با کسر ریسک',
+      verdictBadgeText: 'مبنای چانه‌زنی خرید',
       verdictTone: 'nominal',
     },
     {
       id: 'seller',
       roleTitle: 'فروشنده لوازم کامپیوتری',
-      groupLabel: 'فروش خرده‌فروشی و دیوار',
-      summary:
-        'فروشنده برای مصرف‌کننده نهایی روی آماده به‌کار بودن سیستم (همراه مانیتور ۲۴ اینچ، کیبورد RGB و SSD) مانور می‌دهد که سرعت فروش در دیوار و مغازه را بالا می‌برد.',
+      groupLabel: 'فروش مصرف‌کننده نهایی',
+      summary: `بازه فروش منصفانه به مصرف‌کننده در دیوار یا فروشگاه برای این ترکیب ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان برآورد می‌شود.`,
       keyPoints: [
-        `قیمت فروش منصفانه به مصرف‌کننده در صورت سلامت کامل قطعات بین ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان است.`,
-        'نقدشوندگی سریع: در آگهی یکجا، قرار دادن بازه میانی (حدود ۱۰ درصد پایین‌تر از سقف تک‌فروشی) بیشترین تماس را از خریداران گیم سبک و دانشجویی جذب می‌کند.',
-        'برای گرفتن سقف قیمت از مصرف‌کننده، ارائه ۲۴ تا ۴۸ ساعت مهلت تست مکتوب و اسکرین‌شات تست دما (FurMark و Sentinel) ضروری است.',
+        'قطعات «نو» و «در حد نو» با درصد سلامت بالای ۹۰٪ سریع‌ترین نقدشوندگی را بین خریداران خانگی دارند.',
+        'برای رسیدن به سقف قیمت فروش، ارائه مهلت تست ۲۴ تا ۴۸ ساعته و تصویر تست سلامت نرم‌افزاری بسیار مؤثر است.',
+        brokenCount > 0
+          ? 'توصیه فروشنده: قطعات خراب را از روی کیس باز کرده و جداگانه به‌عنوان اوراقی بفروشید تا قیمت کل سیستم افت نکند.'
+          : 'به‌عنوان یک پکیج کامل آماده به کار، آگهی کردن سیستم با قیمت میانی بازه فروش بیشترین تماس واقعی را ایجاد می‌کند.',
       ],
-      verdictBadgeText: 'نقدشوندگی متوسط به بالا',
-      verdictTone: 'nominal',
+      verdictBadgeText: brokenCount > 0 ? 'فروش جداگانه بخش معیوب' : 'آماده قیمت‌گذاری فروش',
+      verdictTone: brokenCount > 0 ? 'warning' : 'nominal',
     },
     {
       id: 'lead',
       roleTitle: 'کارشناس ارشد قیمت‌گذاری',
-      groupLabel: 'جمع‌بندی نهایی تیم',
-      summary:
-        'جمع‌بندی کل تیم نشان می‌دهد ارزش معامله به‌شدت وابسته به سلامت کارت RX 580 8GB است. بدون تست دما و سلامت دیسک‌ها، معامله در سقف قیمت به‌صرفه نیست.',
+      groupLabel: 'حکم نهایی تیم ۶ نفره',
+      summary: `نتیجه ارزیابی ${activeRows.length} قطعه فعال با میانگین سلامت ${avgHealth}٪ و نرخ دلار ${formatToman(settings.usdRateToman)} تومان نهایی شد.`,
       keyPoints: [
-        `بازه خرید پیشنهادی (خریدار / مغازه‌دار): ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان (${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)}).`,
-        `بازه فروش مصرف‌کننده نهایی (دیوار / پکیج کامل): ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان (${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)}).`,
-        'شرط اول معامله امن: کارت RX 580 8GB با تست ۱۵ دقیقه‌ای FurMark زیر ۷۸ درجه بماند و خریدار بلافاصله بعد از خرید پاور ۴۳۰ را با مدل ۵۰۰–۵۵۰ وات جایگزین کند.',
+        `بازه خرید نقدی / همکار: ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان (${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)}).`,
+        `بازه فروش مصرف‌کننده نهایی: ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان (${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)}).`,
+        hasCritical
+          ? 'تأکید کارشناس ارشد: قبل از انجام معامله، هشدارهای قرمز فنی (قطعات خراب، پاور یا عدم تطابق سوکت) حتماً برطرف یا در قیمت تعدیل شود.'
+          : 'شرایط فنی سبد قابل قبول است و قیمت‌ها با تست حضوری سلامت کاملاً قابلیت معامله دارند.',
       ],
-      verdictBadgeText: 'جمع‌بندی آماده معامله',
-      verdictTone: 'nominal',
+      verdictBadgeText: 'گزارش نهایی آماده است',
+      verdictTone: hasCritical ? 'warning' : 'nominal',
     },
   ];
 }
@@ -432,42 +421,42 @@ function buildInsights(
 export const PRE_DEAL_CHECKLIST: ChecklistItem[] = [
   {
     id: 'chk-gpu',
-    component: 'کارت گرافیک RX 580 8GB',
-    checkTitle: 'تست فشار ۱۵ دقیقه‌ای + بررسی بایوس اصلی',
-    toolOrMethod: 'FurMark + GPU-Z + TechPowerUp BIOS',
-    passCriteria: 'دمای هسته زیر ۷۸ درجه، بدون آرتیفکت و افت فرکانس، بایوس گیمینگ فابریک.',
+    component: 'کارت گرافیک',
+    checkTitle: 'تست فشار ۱۵ دقیقه‌ای + بررسی بایوس و دمای هسته',
+    toolOrMethod: 'FurMark + GPU-Z',
+    passCriteria: 'دمای هسته زیر ۷۸ درجه، بدون آرتیفکت، بایوس اصلی کارخانه.',
     severity: 'essential',
   },
   {
     id: 'chk-psu',
-    component: 'پاور Green 430W',
-    checkTitle: 'بررسی پلمپ بدنه، کانکتور ۸ پین و افت ولتاژ زیر بار',
+    component: 'منبع تغذیه (پاور)',
+    checkTitle: 'بررسی پلمپ بدنه، کابل‌ها و ثبات ولتاژ ۱۲ ولت زیر بار',
     toolOrMethod: 'HWInfo64 (ریل +12V) یا تستر پاور',
-    passCriteria: 'ولتاژ ریل ۱۲ ولت بین ۱۱.۴ تا ۱۲.۶ ولت بماند و سیستم زیر تست ترکیبی ریستارت نشود.',
+    passCriteria: 'ولتاژ ریل ۱۲ ولت بین ۱۱.۴ تا ۱۲.۶ ولت بدون ریستارت زیر بار کامل.',
     severity: 'essential',
   },
   {
     id: 'chk-storage',
-    component: 'هارد WD Blue 1TB و SSD 128GB',
-    checkTitle: 'سلامت سکتورها و عمر باقی‌مانده فلش SSD',
+    component: 'هارد دیسک و SSD',
+    checkTitle: 'بررسی درصد سلامت واقعی و تعداد ساعات کارکرد',
     toolOrMethod: 'Hard Disk Sentinel + CrystalDiskInfo',
-    passCriteria: 'سلامت هارد ۱۰۰٪ بدون Bad Sector؛ سلامت SSD بالای ۸۰٪.',
+    passCriteria: 'سلامت هارد ۱۰۰٪ بدون Bad Sector؛ سلامت SSD متناسب با درصد اعلام‌شده.',
     severity: 'essential',
   },
   {
     id: 'chk-monitor',
-    component: 'مانیتور ۲۴ اینچ Acer',
-    checkTitle: 'تست پیکسل سوخته، لکه نوری و پورت ورودی',
-    toolOrMethod: 'Eizo Monitor Test (صفحه مشکی، سفید، قرمز، آبی)',
-    passCriteria: 'بدون خط عمودی، لکه شدید فشار یا پرش تصویر در فرکانس ۶۰ هرتز.',
+    component: 'مانیتور',
+    checkTitle: 'تست پیکسل سوخته، لکه نوری و پورت‌های تصویر',
+    toolOrMethod: 'Eizo Monitor Test',
+    passCriteria: 'بدون خط عمودی، هاله شدید یا پرش تصویر.',
     severity: 'recommended',
   },
   {
     id: 'chk-mb-ram',
-    component: 'مادربرد ASUS + رم ۱۲ گیگابایت',
-    checkTitle: 'شناسایی کامل ظرفیت رم و تست پورت‌های مادربرد',
-    toolOrMethod: 'CPU-Z + تست تمام پورت‌های USB / LAN / صدا',
-    passCriteria: 'شناسایی کامل ۱۲ گیگابایت با فرکانس ۱۶۰۰ و سلامت تمام پورت‌ها.',
+    component: 'مادربرد، پردازنده و رم',
+    checkTitle: 'شناسایی کامل ظرفیت رم، پین‌های سوکت و تمام پورت‌ها',
+    toolOrMethod: 'CPU-Z + تست پورت‌های USB / LAN / صدا',
+    passCriteria: 'شناسایی ظرفیت کامل رم بدون خطای بوت یا پورت خراب.',
     severity: 'recommended',
   },
 ];

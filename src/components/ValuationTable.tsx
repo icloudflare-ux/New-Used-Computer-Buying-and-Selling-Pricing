@@ -1,38 +1,111 @@
-import { AlertTriangle, CheckSquare, Square } from 'lucide-react';
-import { formatRial, formatToman, formatUsd, toToman } from '../data/valuationEngine';
-import { ComponentValuation, ValuationSummary } from '../types/hardware';
+import { useState } from 'react';
+import { AlertTriangle, CheckSquare, Plus, Square, Trash2 } from 'lucide-react';
+import { CATEGORY_LABELS, CONDITION_OPTIONS, HARDWARE_CATALOG } from '../data/hardwareCatalog';
+import { formatRial, formatToman, formatUsd, getConditionLabel } from '../data/valuationEngine';
+import {
+  EvaluatedPartRow,
+  PartCategory,
+  PartCondition,
+  SelectedPartRow,
+  ValuationSummary,
+} from '../types/hardware';
 
 interface ValuationTableProps {
   summary: ValuationSummary;
   usdRateToman: number;
   bundleDiscountPct: number;
-  onToggleItem: (id: string) => void;
+  onUpdateRow: (rowId: string, patch: Partial<SelectedPartRow>) => void;
+  onRemoveRow: (rowId: string) => void;
+  onAddCustomPart: (part: Omit<SelectedPartRow, 'rowId'>) => void;
 }
 
 export function ValuationTable({
   summary,
   usdRateToman,
   bundleDiscountPct,
-  onToggleItem,
+  onUpdateRow,
+  onRemoveRow,
+  onAddCustomPart,
 }: ValuationTableProps) {
-  const renderRiskLabel = (item: ComponentValuation) => {
-    if (item.riskLevel === 'critical') {
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newCategory, setNewCategory] = useState<PartCategory>('other');
+  const [newModelId, setNewModelId] = useState<string>('custom');
+  const [customName, setCustomName] = useState('');
+  const [customBaseToman, setCustomBaseToman] = useState('3000000');
+  const [newCondition, setNewCondition] = useState<PartCondition>('used');
+  const [newHealth, setNewHealth] = useState<number>(85);
+
+  const modelsForNewCategory = HARDWARE_CATALOG.filter((m) => m.category === newCategory);
+
+  const handleCategoryChange = (cat: PartCategory) => {
+    setNewCategory(cat);
+    const matches = HARDWARE_CATALOG.filter((m) => m.category === cat);
+    setNewModelId(matches.length > 0 ? matches[0].id : 'custom');
+  };
+
+  const handleAddConditionChange = (cond: PartCondition) => {
+    setNewCondition(cond);
+    const found = CONDITION_OPTIONS.find((c) => c.id === cond);
+    if (found) setNewHealth(found.defaultHealth);
+  };
+
+  const handleCreatePart = (e: React.FormEvent) => {
+    e.preventDefault();
+    const isCustom = newModelId === 'custom';
+    if (isCustom && !customName.trim()) return;
+
+    const parsedToman = Math.max(100000, Number(customBaseToman) || 1000000);
+    const approxUsd = Number((parsedToman / usdRateToman).toFixed(2));
+
+    onAddCustomPart({
+      category: newCategory,
+      categoryLabel: CATEGORY_LABELS[newCategory],
+      modelId: newModelId,
+      customName: isCustom ? customName.trim() : undefined,
+      customBaseBuyUsd: isCustom ? approxUsd : undefined,
+      condition: newCondition,
+      healthPct: newHealth,
+      included: true,
+    });
+
+    setCustomName('');
+    setShowAddForm(false);
+  };
+
+  const handleRowConditionChange = (rowId: string, cond: PartCondition) => {
+    const preset = CONDITION_OPTIONS.find((c) => c.id === cond);
+    onUpdateRow(rowId, {
+      condition: cond,
+      healthPct: preset ? preset.defaultHealth : 85,
+    });
+  };
+
+  const renderStatusText = (row: EvaluatedPartRow) => {
+    if (row.condition === 'broken') {
       return (
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-700">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          <span>ریسک بالا</span>
+          <span>خراب · قیمت اوراقی</span>
         </span>
       );
     }
-    if (item.riskLevel === 'warning') {
+    if (row.riskLevel === 'critical') {
+      return (
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>سلامت بحرانی</span>
+        </span>
+      );
+    }
+    if (row.riskLevel === 'warning') {
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          <span>نیازمند تست / بررسی</span>
+          <span>نیازمند بررسی</span>
         </span>
       );
     }
-    return <span className="text-xs font-medium text-teal-700">وضعیت نرمال</span>;
+    return <span className="text-xs font-medium text-teal-700">{getConditionLabel(row.condition)}</span>;
   };
 
   return (
@@ -44,91 +117,303 @@ export function ValuationTable({
       <div className="px-5 py-5 sm:px-6 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 id="parts-table-heading" className="text-lg font-bold text-slate-900">
-            جدول تفکیکی قیمت خرید و فروش قطعات
+            انتخاب قطعات، وضعیت سلامت و جدول قیمت‌گذاری
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            فرمول محاسبه صراف: ارزش دلاری قطعه × {formatToman(usdRateToman)} تومان
-            {bundleDiscountPct > 0
-              ? ` · در جمع کل خرید، ${bundleDiscountPct}٪ تخفیف معامله یکجا لحاظ شده است`
-              : ''}
+            برای هر قطعه، مدل مورد نظر، وضعیت (نو، در حد نو، دست دوم یا خراب) و درصد سلامت را تنظیم کنید تا قیمت خرید و فروش فوری محاسبه شود.
           </p>
         </div>
-        <div className="text-xs text-slate-500">
-          تیک هر قطعه را بردارید تا اثر آن در جمع کل حذف شود
-        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowAddForm((v) => !v)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>افزودن قطعه جدید</span>
+        </button>
       </div>
+
+      {showAddForm && (
+        <form
+          onSubmit={handleCreatePart}
+          className="bg-slate-50 border-b border-slate-200 px-5 py-5 sm:px-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end"
+        >
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-slate-700">دسته‌بندی</label>
+            <select
+              value={newCategory}
+              onChange={(e) => handleCategoryChange(e.target.value as PartCategory)}
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              {(Object.keys(CATEGORY_LABELS) as PartCategory[]).map((cat) => (
+                <option key={cat} value={cat}>
+                  {CATEGORY_LABELS[cat]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1.5 lg:col-span-2">
+            <label className="text-xs font-semibold text-slate-700">مدل از لیست یا تعریف دلخواه</label>
+            <select
+              value={newModelId}
+              onChange={(e) => setNewModelId(e.target.value)}
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              {modelsForNewCategory.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+              <option value="custom">قطعه دلخواه (وارد کردن نام و قیمت)</option>
+            </select>
+          </div>
+
+          {newModelId === 'custom' && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">نام قطعه دلخواه</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="مثلاً: خنک‌کننده DeepCool"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">قیمت پایه دست‌دوم (تومان)</label>
+                <input
+                  type="number"
+                  min={100000}
+                  step={50000}
+                  required
+                  value={customBaseToman}
+                  onChange={(e) => setCustomBaseToman(e.target.value)}
+                  className="px-3 py-2 text-xs font-mono-num bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+              </div>
+            </>
+          )}
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-slate-700">وضعیت</label>
+            <select
+              value={newCondition}
+              onChange={(e) => handleAddConditionChange(e.target.value as PartCondition)}
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              {CONDITION_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex-1 flex flex-col gap-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">سلامت</span>
+                <span className="font-mono-num text-teal-700 font-semibold">{newHealth}٪</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={newHealth}
+                onChange={(e) => setNewHealth(Number(e.target.value))}
+                className="w-full accent-teal-700 cursor-pointer"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              افزودن
+            </button>
+          </div>
+        </form>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-right border-collapse">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-              <th className="py-3 pr-5 pl-3 w-10">انتخاب</th>
-              <th className="py-3 px-3">قطعه و مشخصات</th>
-              <th className="py-3 px-3 whitespace-nowrap">ارزیابی فنی</th>
-              <th className="py-3 px-3 whitespace-nowrap">بازه خرید (تومان)</th>
-              <th className="py-3 px-3 whitespace-nowrap">بازه خرید ($)</th>
-              <th className="py-3 px-3 whitespace-nowrap">بازه فروش مصرف‌کننده (تومان)</th>
-              <th className="py-3 pl-5 pr-3 whitespace-nowrap">فروش ($)</th>
+              <th className="py-3 pr-5 pl-2 w-10">فعال</th>
+              <th className="py-3 px-3 min-w-[230px]">قطعه و مدل انتخابی</th>
+              <th className="py-3 px-3 min-w-[250px]">وضعیت (نو تا خراب)</th>
+              <th className="py-3 px-3 min-w-[155px]">میزان سلامت</th>
+              <th className="py-3 px-3 whitespace-nowrap">بازه خرید (تومان / $)</th>
+              <th className="py-3 pl-5 pr-3 whitespace-nowrap">بازه فروش (تومان / $)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-sm">
-            {summary.items.map((item) => {
-              const buyMinT = toToman(item.buyUsdMin, usdRateToman);
-              const buyMaxT = toToman(item.buyUsdMax, usdRateToman);
-              const sellMinT = toToman(item.sellUsdMin, usdRateToman);
-              const sellMaxT = toToman(item.sellUsdMax, usdRateToman);
+            {summary.rows.map((row) => {
+              const categoryModels = HARDWARE_CATALOG.filter((m) => m.category === row.category);
+              const isCustomRow = row.modelId === 'custom';
 
               return (
                 <tr
-                  key={item.id}
+                  key={row.rowId}
                   className={`transition-colors ${
-                    item.included ? 'hover:bg-slate-50/70' : 'bg-slate-50/50 opacity-50'
+                    row.included ? 'hover:bg-slate-50/70' : 'bg-slate-50/50 opacity-50'
                   }`}
                 >
-                  <td className="py-3.5 pr-5 pl-3 align-top">
-                    <button
-                      type="button"
-                      onClick={() => onToggleItem(item.id)}
-                      aria-label={`${item.included ? 'حذف' : 'افزودن'} ${item.name}`}
-                      className="text-slate-600 hover:text-teal-700 cursor-pointer p-1"
-                    >
-                      {item.included ? (
-                        <CheckSquare className="w-4 h-4 text-teal-700" />
-                      ) : (
-                        <Square className="w-4 h-4 text-slate-400" />
+                  <td className="py-4 pr-5 pl-2 align-top">
+                    <div className="flex flex-col items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateRow(row.rowId, { included: !row.included })}
+                        aria-label={`${row.included ? 'حذف' : 'افزودن'} ${row.displayName}`}
+                        className="text-slate-600 hover:text-teal-700 cursor-pointer p-1"
+                      >
+                        {row.included ? (
+                          <CheckSquare className="w-4 h-4 text-teal-700" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-400" />
+                        )}
+                      </button>
+
+                      {row.rowId.startsWith('custom-') && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveRow(row.rowId)}
+                          aria-label={`حذف ردیف ${row.displayName}`}
+                          className="text-slate-400 hover:text-rose-600 cursor-pointer p-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   </td>
-                  <td className="py-3.5 px-3 align-top min-w-[240px]">
-                    <div className="font-semibold text-slate-900">{item.name}</div>
-                    <div className="text-xs text-slate-600 mt-0.5">{item.specLabel}</div>
-                    <div className="text-xs text-slate-500 mt-1">{item.riskNote}</div>
+
+                  {/* Category + Model Selector */}
+                  <td className="py-4 px-3 align-top">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500 mb-1">
+                      <span className="font-semibold text-slate-700">{row.categoryLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      {renderStatusText(row)}
+                    </div>
+
+                    {isCustomRow ? (
+                      <div className="font-semibold text-slate-900">{row.displayName}</div>
+                    ) : (
+                      <select
+                        aria-label={`انتخاب مدل ${row.categoryLabel}`}
+                        value={row.modelId}
+                        onChange={(e) => onUpdateRow(row.rowId, { modelId: e.target.value })}
+                        className="w-full max-w-[260px] px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 cursor-pointer"
+                      >
+                        {categoryModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                      {row.riskNote}
+                    </div>
                   </td>
-                  <td className="py-3.5 px-3 align-top whitespace-nowrap">
-                    <div>{renderRiskLabel(item)}</div>
-                    <div className="text-xs text-slate-500 mt-1">{item.category}</div>
+
+                  {/* Condition Selector */}
+                  <td className="py-4 px-3 align-top">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+                      {CONDITION_OPTIONS.map((opt) => {
+                        const active = row.condition === opt.id;
+                        const activeStyle =
+                          opt.id === 'broken'
+                            ? 'bg-rose-600 text-white'
+                            : opt.id === 'new'
+                              ? 'bg-teal-700 text-white'
+                              : opt.id === 'like_new'
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-white text-slate-900 shadow-xs';
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleRowConditionChange(row.rowId, opt.id)}
+                            className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              active ? activeStyle : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {opt.id === 'new'
+                              ? 'نو'
+                              : opt.id === 'like_new'
+                                ? 'در حد نو'
+                                : opt.id === 'used'
+                                  ? 'دست دوم'
+                                  : 'خراب'}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </td>
-                  <td className="py-3.5 px-3 align-top whitespace-nowrap">
+
+                  {/* Health Percentage Slider */}
+                  <td className="py-4 px-3 align-top">
+                    <div className="space-y-1.5 max-w-[160px]">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500">سلامت:</span>
+                        <span
+                          className={`font-mono-num font-bold ${
+                            row.healthPct >= 85
+                              ? 'text-teal-700'
+                              : row.healthPct >= 65
+                                ? 'text-amber-700'
+                                : 'text-rose-700'
+                          }`}
+                        >
+                          {row.healthPct}٪
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={`درصد سلامت ${row.displayName}`}
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={row.healthPct}
+                        onChange={(e) =>
+                          onUpdateRow(row.rowId, { healthPct: Number(e.target.value) })
+                        }
+                        className="w-full accent-teal-700 cursor-pointer"
+                      />
+                    </div>
+                  </td>
+
+                  {/* Buy Price */}
+                  <td className="py-4 px-3 align-top whitespace-nowrap">
                     <div className="font-mono-num font-semibold text-slate-900">
-                      {formatToman(buyMinT)} – {formatToman(buyMaxT)}
+                      {formatToman(row.buyTomanMin)} – {formatToman(row.buyTomanMax)}
+                      <span className="text-[11px] font-normal text-slate-500 mr-1">تومان</span>
                     </div>
-                    <div className="text-[11px] font-mono-num text-slate-400 mt-0.5">
-                      {formatRial(buyMinT)} – {formatRial(buyMaxT)} ریال
+                    <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
+                      {formatUsd(row.buyUsdMin)} – {formatUsd(row.buyUsdMax)} دلار
+                    </div>
+                    <div className="text-[10px] font-mono-num text-slate-400">
+                      {formatRial(row.buyTomanMin)} – {formatRial(row.buyTomanMax)} ریال
                     </div>
                   </td>
-                  <td className="py-3.5 px-3 align-top whitespace-nowrap font-mono-num text-slate-700">
-                    {formatUsd(item.buyUsdMin)} – {formatUsd(item.buyUsdMax)}
-                  </td>
-                  <td className="py-3.5 px-3 align-top whitespace-nowrap">
+
+                  {/* Sell Price */}
+                  <td className="py-4 pl-5 pr-3 align-top whitespace-nowrap">
                     <div className="font-mono-num font-semibold text-teal-800">
-                      {formatToman(sellMinT)} – {formatToman(sellMaxT)}
+                      {formatToman(row.sellTomanMin)} – {formatToman(row.sellTomanMax)}
+                      <span className="text-[11px] font-normal text-slate-500 mr-1">تومان</span>
                     </div>
-                    <div className="text-[11px] font-mono-num text-slate-400 mt-0.5">
-                      {formatRial(sellMinT)} – {formatRial(sellMaxT)} ریال
+                    <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
+                      {formatUsd(row.sellUsdMin)} – {formatUsd(row.sellUsdMax)} دلار
                     </div>
-                  </td>
-                  <td className="py-3.5 pl-5 pr-3 align-top whitespace-nowrap font-mono-num text-slate-700">
-                    {formatUsd(item.sellUsdMin)} – {formatUsd(item.sellUsdMax)}
+                    <div className="text-[10px] font-mono-num text-slate-400">
+                      {formatRial(row.sellTomanMin)} – {formatRial(row.sellTomanMax)} ریال
+                    </div>
                   </td>
                 </tr>
               );
@@ -136,39 +421,35 @@ export function ValuationTable({
           </tbody>
           <tfoot>
             <tr className="bg-slate-900 text-white">
-              <td className="py-4 pr-5 pl-3" />
-              <td className="py-4 px-3">
-                <div className="font-bold text-sm">جمع کل مجموعه انتخاب‌شده</div>
+              <td className="py-4 pr-5 pl-2" />
+              <td className="py-4 px-3" colSpan={2}>
+                <div className="font-bold text-sm">جمع کل قطعات انتخاب‌شده</div>
                 <div className="text-xs text-slate-300 mt-0.5">
+                  {summary.rows.filter((r) => r.included).length} قطعه فعال · میانگین سلامت{' '}
+                  {summary.averageHealthPct}٪
                   {bundleDiscountPct > 0
-                    ? `با احتساب ${bundleDiscountPct}٪ کسر خرید یکجا در ستون خرید`
-                    : 'بدون کسر خرید یکجا (جمع تکی قطعات)'}
+                    ? ` · ${bundleDiscountPct}٪ تخفیف یکجا روی خرید`
+                    : ''}
                 </div>
               </td>
-              <td className="py-4 px-3 text-xs text-slate-300 whitespace-nowrap">
-                {summary.items.filter((i) => i.included).length} قطعه فعال
+              <td className="py-4 px-3 text-xs font-mono-num text-slate-300 whitespace-nowrap">
+                نرخ: {formatToman(usdRateToman)} ت
               </td>
               <td className="py-4 px-3 whitespace-nowrap">
                 <div className="font-mono-num font-bold text-sm">
-                  {formatToman(summary.buyTomanMin)} – {formatToman(summary.buyTomanMax)}
+                  {formatToman(summary.buyTomanMin)} – {formatToman(summary.buyTomanMax)} تومان
                 </div>
                 <div className="text-[11px] font-mono-num text-slate-300 mt-0.5">
-                  {formatRial(summary.buyTomanMin)} – {formatRial(summary.buyTomanMax)} ریال
+                  {formatUsd(summary.finalBuyUsdMin)} – {formatUsd(summary.finalBuyUsdMax)} دلار
                 </div>
               </td>
-              <td className="py-4 px-3 whitespace-nowrap font-mono-num text-sm text-slate-200">
-                {formatUsd(summary.finalBuyUsdMin)} – {formatUsd(summary.finalBuyUsdMax)}
-              </td>
-              <td className="py-4 px-3 whitespace-nowrap">
+              <td className="py-4 pl-5 pr-3 whitespace-nowrap">
                 <div className="font-mono-num font-bold text-sm text-teal-300">
-                  {formatToman(summary.sellTomanMin)} – {formatToman(summary.sellTomanMax)}
+                  {formatToman(summary.sellTomanMin)} – {formatToman(summary.sellTomanMax)} تومان
                 </div>
                 <div className="text-[11px] font-mono-num text-slate-300 mt-0.5">
-                  {formatRial(summary.sellTomanMin)} – {formatRial(summary.sellTomanMax)} ریال
+                  {formatUsd(summary.sellUsdMin)} – {formatUsd(summary.sellUsdMax)} دلار
                 </div>
-              </td>
-              <td className="py-4 pl-5 pr-3 whitespace-nowrap font-mono-num text-sm text-slate-200">
-                {formatUsd(summary.sellUsdMin)} – {formatUsd(summary.sellUsdMax)}
               </td>
             </tr>
           </tfoot>

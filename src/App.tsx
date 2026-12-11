@@ -1,37 +1,63 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Cpu, DollarSign, ShieldAlert, TrendingUp } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cpu, DollarSign, ShieldAlert, TrendingUp } from 'lucide-react';
 import { AssumptionsBar } from './components/AssumptionsBar';
 import { TeamInsights } from './components/TeamInsights';
 import { TestChecklist } from './components/TestChecklist';
 import { TopBar } from './components/TopBar';
 import { ValuationTable } from './components/ValuationTable';
+import { CONDITION_OPTIONS, INITIAL_SELECTED_PARTS } from './data/hardwareCatalog';
 import {
-  DEFAULT_ASSUMPTIONS,
-  evaluateSystem,
+  DEFAULT_SETTINGS,
+  evaluateParts,
   formatToman,
   formatUsd,
-  toToman,
+  getConditionLabel,
 } from './data/valuationEngine';
-import { ExpertRoleId, ValuationAssumptions } from './types/hardware';
+import {
+  ExpertRoleId,
+  PartCondition,
+  SelectedPartRow,
+  ValuationSettings,
+} from './types/hardware';
 
 export default function App() {
-  const [assumptions, setAssumptions] = useState<ValuationAssumptions>(DEFAULT_ASSUMPTIONS);
+  const [selectedParts, setSelectedParts] = useState<SelectedPartRow[]>(INITIAL_SELECTED_PARTS);
+  const [settings, setSettings] = useState<ValuationSettings>(DEFAULT_SETTINGS);
   const [activeRole, setActiveRole] = useState<ExpertRoleId>('all');
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
 
-  const summary = useMemo(() => evaluateSystem(assumptions), [assumptions]);
+  const summary = useMemo(
+    () => evaluateParts(selectedParts, settings),
+    [selectedParts, settings]
+  );
 
-  const handleToggleItem = (id: string) => {
-    setAssumptions((prev) => {
-      const exists = prev.excludedIds.includes(id);
-      return {
-        ...prev,
-        excludedIds: exists
-          ? prev.excludedIds.filter((x) => x !== id)
-          : [...prev.excludedIds, id],
-      };
-    });
+  const handleUpdateRow = (rowId: string, patch: Partial<SelectedPartRow>) => {
+    setSelectedParts((prev) =>
+      prev.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row))
+    );
+  };
+
+  const handleRemoveRow = (rowId: string) => {
+    setSelectedParts((prev) => prev.filter((row) => row.rowId !== rowId));
+  };
+
+  const handleAddCustomPart = (part: Omit<SelectedPartRow, 'rowId'>) => {
+    const rowId = `custom-${Date.now()}`;
+    setSelectedParts((prev) => [...prev, { ...part, rowId }]);
+  };
+
+  const handleApplyBulkCondition = (condition: PartCondition) => {
+    const preset = CONDITION_OPTIONS.find((c) => c.id === condition);
+    const defaultHealth = preset ? preset.defaultHealth : 85;
+    setSelectedParts((prev) =>
+      prev.map((row) => ({ ...row, condition, healthPct: defaultHealth }))
+    );
+  };
+
+  const handleResetAll = () => {
+    setSelectedParts(INITIAL_SELECTED_PARTS);
+    setSettings(DEFAULT_SETTINGS);
   };
 
   const handleToggleCheck = (id: string) => {
@@ -46,26 +72,26 @@ export default function App() {
   const spreadPct = avgBuyToman > 0 ? Math.round((spreadToman / avgBuyToman) * 100) : 0;
 
   const handleCopyReport = async () => {
-    const activeRows = summary.items
-      .filter((i) => i.included)
-      .map((item) => {
-        const bMin = formatToman(toToman(item.buyUsdMin, assumptions.usdRateToman));
-        const bMax = formatToman(toToman(item.buyUsdMax, assumptions.usdRateToman));
-        const sMin = formatToman(toToman(item.sellUsdMin, assumptions.usdRateToman));
-        const sMax = formatToman(toToman(item.sellUsdMax, assumptions.usdRateToman));
-        return `- ${item.name}: خرید ${bMin} تا ${bMax} | فروش ${sMin} تا ${sMax} تومان`;
+    const activeRows = summary.rows
+      .filter((r) => r.included)
+      .map((row) => {
+        return `- ${row.displayName} (${getConditionLabel(row.condition)} · سلامت ${row.healthPct}٪): خرید ${formatToman(row.buyTomanMin)} تا ${formatToman(row.buyTomanMax)} | فروش ${formatToman(row.sellTomanMin)} تا ${formatToman(row.sellTomanMax)} تومان`;
       })
       .join('\n');
 
+    const warningsText =
+      summary.compatibilityWarnings.length > 0
+        ? `\nهشدارهای فنی:\n${summary.compatibilityWarnings.map((w) => `! ${w}`).join('\n')}`
+        : '';
+
     const reportText = [
-      `گزارش ارزیابی و قیمت‌گذاری سیستم دست‌دوم (نرخ مبنای دلار: ${formatToman(assumptions.usdRateToman)} تومان)`,
+      `گزارش ارزیابی و قیمت‌گذاری سیستم (نرخ مبنای دلار: ${formatToman(settings.usdRateToman)} تومان)`,
       `بازه خرید پیشنهادی: ${formatToman(summary.buyTomanMin)} تا ${formatToman(summary.buyTomanMax)} تومان (${formatUsd(summary.finalBuyUsdMin)} تا ${formatUsd(summary.finalBuyUsdMax)})`,
       `بازه فروش مصرف‌کننده: ${formatToman(summary.sellTomanMin)} تا ${formatToman(summary.sellTomanMax)} تومان (${formatUsd(summary.sellUsdMin)} تا ${formatUsd(summary.sellUsdMax)})`,
       '',
       'تفکیک قطعات:',
       activeRows,
-      '',
-      `هشدار فنی: ${summary.psuHeadroomNote}`,
+      warningsText,
     ].join('\n');
 
     try {
@@ -77,6 +103,8 @@ export default function App() {
     }
   };
 
+  const activeCount = summary.rows.filter((r) => r.included).length;
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <TopBar copied={copied} onCopyReport={handleCopyReport} />
@@ -84,39 +112,59 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         {/* Hero Overview */}
         <section id="overview" className="space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-            <div className="space-y-2 max-w-3xl">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span>گزارش کارشناسی بازار ایران</span>
-                <span aria-hidden="true">·</span>
-                <span>پلتفرم Intel نسل ۴ (LGA 1150) + RX 580 8GB</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-num">
-                  مبنای دلار: {formatToman(assumptions.usdRateToman)} تومان
-                </span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 leading-tight text-balance">
-                ارزیابی فنی و قیمت‌گذاری خرید و فروش سیستم Core i5-4690S و RX 580 8GB
-              </h1>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-                تحلیل کامل مهندسی، سلامت سخت‌افزار، عرضه استوک، نرخ ارز و استراتژی چانه‌زنی برای مجموعه شامل پردازنده نسل ۴، ۱۲ گیگابایت رم، مادربرد ایسوس، هارد ۱ ترابایت بلو، SSD ۱۲۸، پاور گرین ۴۳۰، مانیتور ۲۴ اینچ ایسر و کیبورد تسکو.
-              </p>
+          <div className="space-y-2 max-w-3xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span>سامانه ارزیابی سخت‌افزار ایران</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">{activeCount} قطعه فعال</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">میانگین سلامت {summary.averageHealthPct}٪</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">
+                دلار مبنا: {formatToman(settings.usdRateToman)} تومان
+              </span>
             </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 leading-tight text-balance">
+              محاسبه‌گر قیمت خرید و فروش سخت‌افزار بر اساس مدل، وضعیت و درصد سلامت
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              قطعات مورد نظر خود را انتخاب کنید، وضعیت هر قطعه را بین نو، در حد نو، دست دوم یا خراب مشخص نمایید و با تنظیم درصد سلامت، قیمت واقعی خرید و فروش به تومان و دلار را ببینید.
+            </p>
           </div>
 
-          {summary.psuWarningActive && (
+          {summary.compatibilityWarnings.length > 0 ? (
             <div
               role="alert"
-              className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-amber-950"
+              className={`rounded-xl p-4 flex items-start gap-3 border ${
+                summary.hasCriticalWarning
+                  ? 'bg-rose-50 border-rose-200 text-rose-950'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
             >
-              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-              <div className="text-sm leading-relaxed">
-                <span className="font-bold">هشدار فنی مهم در ترکیب قطعات: </span>
-                <span>{summary.psuHeadroomNote} </span>
-                <span className="text-amber-800">
-                  کارت RX 580 8GB به پاور ۵۰۰ تا ۵۵۰ وات واقعی با کانکتور ۸ پین سالم نیاز دارد؛ در محاسبه قیمت خرید، ریسک تعویض پاور لحاظ شده است.
-                </span>
+              <AlertTriangle
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  summary.hasCriticalWarning ? 'text-rose-700' : 'text-amber-700'
+                }`}
+              />
+              <div className="text-sm leading-relaxed space-y-1">
+                <div className="font-bold">
+                  {summary.hasCriticalWarning
+                    ? 'هشدار مهم فنی و سازگاری در ترکیب انتخابی:'
+                    : 'نکات فنی قابل توجه برای قطعات انتخابی:'}
+                </div>
+                <ul className="space-y-1 text-xs sm:text-sm">
+                  {summary.compatibilityWarnings.map((warning, idx) => (
+                    <li key={idx}>• {warning}</li>
+                  ))}
+                </ul>
               </div>
+            </div>
+          ) : (
+            <div className="bg-teal-50 border border-teal-200 rounded-xl p-4 flex items-center gap-3 text-teal-950 text-sm">
+              <CheckCircle2 className="w-5 h-5 text-teal-700 shrink-0" />
+              <span>
+                ترکیب قطعات انتخابی از نظر سوکت، نسل رم و توان تغذیه سازگار و بدون هشدار فنی است.
+              </span>
             </div>
           )}
 
@@ -166,40 +214,46 @@ export default function App() {
 
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>مصرف پیک در برابر پاور ۴۳۰ وات</span>
+                <span>توان مصرفی در برابر پاور</span>
                 <ShieldAlert
                   className={`w-4 h-4 ${
-                    summary.psuWarningActive ? 'text-amber-600' : 'text-teal-600'
+                    summary.hasCriticalWarning
+                      ? 'text-rose-600'
+                      : summary.compatibilityWarnings.length > 0
+                        ? 'text-amber-600'
+                        : 'text-teal-600'
                   }`}
                 />
               </div>
-              <div
-                className={`text-lg sm:text-xl font-bold font-mono-num ${
-                  summary.psuWarningActive ? 'text-amber-700' : 'text-slate-900'
-                }`}
-              >
-                ~{summary.estimatedPeakWatts} / {summary.psuRatedWatts} وات
+              <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900">
+                ~{summary.estimatedPeakWatts}
+                {summary.psuRatedWatts > 0 ? ` / ${summary.psuRatedWatts}` : ''} وات
               </div>
               <div className="text-xs text-slate-500">
-                {summary.psuWarningActive
-                  ? 'حاشیه امن ضعیف؛ ارتقا به ۵۳۰ وات توصیه می‌شود'
-                  : 'وضعیت توان در محدوده عادی قطعات فعال'}
+                {summary.psuRatedWatts === 0
+                  ? 'پاور در لیست فعال انتخاب نشده است'
+                  : summary.estimatedPeakWatts > summary.psuRatedWatts * 0.72
+                    ? 'حاشیه توان پاور کم است؛ ارتقا توصیه می‌شود'
+                    : 'توان پاور برای قطعات فعال کافی است'}
               </div>
             </div>
           </div>
         </section>
 
         <AssumptionsBar
-          assumptions={assumptions}
-          onChange={setAssumptions}
-          onReset={() => setAssumptions(DEFAULT_ASSUMPTIONS)}
+          settings={settings}
+          onChangeSettings={setSettings}
+          onApplyBulkCondition={handleApplyBulkCondition}
+          onResetAll={handleResetAll}
         />
 
         <ValuationTable
           summary={summary}
-          usdRateToman={assumptions.usdRateToman}
-          bundleDiscountPct={assumptions.bundleDiscountPct}
-          onToggleItem={handleToggleItem}
+          usdRateToman={settings.usdRateToman}
+          bundleDiscountPct={settings.bundleDiscountPct}
+          onUpdateRow={handleUpdateRow}
+          onRemoveRow={handleRemoveRow}
+          onAddCustomPart={handleAddCustomPart}
         />
 
         <TeamInsights
@@ -214,10 +268,10 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <span>
-            مبنای محاسبه تومانی: ارزش دلاری قطعه دست‌دوم در بازار ایران × نرخ دلار آزاد قابل تنظیم
+            محاسبه قیمت بر اساس مدل قطعه، وضعیت (نو تا خراب)، درصد سلامت و نرخ دلار آزاد انجام می‌شود.
           </span>
           <span>
-            قیمت نهایی منوط به سلامت فیزیکی، دمای تست FurMark گرافیک و سلامت ۱۰۰٪ دیسک‌هاست.
+            قیمت نهایی منوط به تست حضوری سلامت، دمای پردازنده/گرافیک و سلامت دیسک‌هاست.
           </span>
         </div>
       </footer>
