@@ -43,7 +43,7 @@ export default function App() {
   };
 
   const handleAddCustomPart = (part: Omit<SelectedPartRow, 'rowId'>) => {
-    const rowId = `custom-${Date.now()}`;
+    const rowId = `added-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setSelectedParts((prev) => [...prev, { ...part, rowId }]);
   };
 
@@ -66,16 +66,38 @@ export default function App() {
     );
   };
 
-  const avgBuyToman = Math.round((summary.buyTomanMin + summary.buyTomanMax) / 2);
-  const avgSellToman = Math.round((summary.sellTomanMin + summary.sellTomanMax) / 2);
-  const spreadToman = Math.max(0, avgSellToman - avgBuyToman);
-  const spreadPct = avgBuyToman > 0 ? Math.round((spreadToman / avgBuyToman) * 100) : 0;
+  const hasRate =
+    settings.usdRateToman !== null &&
+    summary.buyTomanMin !== null &&
+    summary.buyTomanMax !== null &&
+    summary.sellTomanMin !== null &&
+    summary.sellTomanMax !== null;
+
+  const avgBuyToman = hasRate
+    ? Math.round(((summary.buyTomanMin ?? 0) + (summary.buyTomanMax ?? 0)) / 2)
+    : null;
+  const avgSellToman = hasRate
+    ? Math.round(((summary.sellTomanMin ?? 0) + (summary.sellTomanMax ?? 0)) / 2)
+    : null;
+  const spreadToman =
+    avgBuyToman !== null && avgSellToman !== null ? Math.max(0, avgSellToman - avgBuyToman) : null;
+
+  const avgBuyUsd = (summary.finalBuyUsdMin + summary.finalBuyUsdMax) / 2;
+  const avgSellUsd = (summary.sellUsdMin + summary.sellUsdMax) / 2;
+  const spreadPct = avgBuyUsd > 0 ? Math.round(((avgSellUsd - avgBuyUsd) / avgBuyUsd) * 100) : 0;
 
   const handleCopyReport = async () => {
     const activeRows = summary.rows
       .filter((r) => r.included)
       .map((row) => {
-        return `- ${row.displayName} (${getConditionLabel(row.condition)} · سلامت ${row.healthPct}٪): خرید ${formatToman(row.buyTomanMin)} تا ${formatToman(row.buyTomanMax)} | فروش ${formatToman(row.sellTomanMin)} تا ${formatToman(row.sellTomanMax)} تومان`;
+        const tomanInfo =
+          row.buyTomanMin !== null &&
+          row.buyTomanMax !== null &&
+          row.sellTomanMin !== null &&
+          row.sellTomanMax !== null
+            ? `خرید ${formatToman(row.buyTomanMin)} تا ${formatToman(row.buyTomanMax)} | فروش ${formatToman(row.sellTomanMin)} تا ${formatToman(row.sellTomanMax)} تومان`
+            : `خرید ${formatUsd(row.buyUsdMin)} تا ${formatUsd(row.buyUsdMax)} | فروش ${formatUsd(row.sellUsdMin)} تا ${formatUsd(row.sellUsdMax)}`;
+        return `- ${row.displayName} (${getConditionLabel(row.condition)} · سلامت ${row.healthPct}٪): ${tomanInfo}`;
       })
       .join('\n');
 
@@ -84,10 +106,20 @@ export default function App() {
         ? `\nهشدارهای فنی:\n${summary.compatibilityWarnings.map((w) => `! ${w}`).join('\n')}`
         : '';
 
+    const buySummary =
+      hasRate && summary.buyTomanMin !== null && summary.buyTomanMax !== null
+        ? `${formatToman(summary.buyTomanMin)} تا ${formatToman(summary.buyTomanMax)} تومان (${formatUsd(summary.finalBuyUsdMin)} تا ${formatUsd(summary.finalBuyUsdMax)})`
+        : `${formatUsd(summary.finalBuyUsdMin)} تا ${formatUsd(summary.finalBuyUsdMax)} (نرخ دلار وارد نشده)`;
+
+    const sellSummary =
+      hasRate && summary.sellTomanMin !== null && summary.sellTomanMax !== null
+        ? `${formatToman(summary.sellTomanMin)} تا ${formatToman(summary.sellTomanMax)} تومان (${formatUsd(summary.sellUsdMin)} تا ${formatUsd(summary.sellUsdMax)})`
+        : `${formatUsd(summary.sellUsdMin)} تا ${formatUsd(summary.sellUsdMax)} (نرخ دلار وارد نشده)`;
+
     const reportText = [
-      `گزارش ارزیابی و قیمت‌گذاری سیستم (نرخ مبنای دلار: ${formatToman(settings.usdRateToman)} تومان)`,
-      `بازه خرید پیشنهادی: ${formatToman(summary.buyTomanMin)} تا ${formatToman(summary.buyTomanMax)} تومان (${formatUsd(summary.finalBuyUsdMin)} تا ${formatUsd(summary.finalBuyUsdMax)})`,
-      `بازه فروش مصرف‌کننده: ${formatToman(summary.sellTomanMin)} تا ${formatToman(summary.sellTomanMax)} تومان (${formatUsd(summary.sellUsdMin)} تا ${formatUsd(summary.sellUsdMax)})`,
+      `گزارش ارزیابی و قیمت‌گذاری سیستم (${settings.usdRateToman ? `نرخ دلار: ${formatToman(settings.usdRateToman)} تومان` : 'ارزش دلاری'})`,
+      `بازه خرید پیشنهادی: ${buySummary}`,
+      `بازه فروش مصرف‌کننده: ${sellSummary}`,
       '',
       'تفکیک قطعات:',
       activeRows,
@@ -121,14 +153,16 @@ export default function App() {
               <span className="font-mono-num">میانگین سلامت {summary.averageHealthPct}٪</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-num">
-                دلار مبنا: {formatToman(settings.usdRateToman)} تومان
+                {settings.usdRateToman
+                  ? `دلار: ${formatToman(settings.usdRateToman)} تومان`
+                  : 'نرخ دلار: منتظر تایپ کاربر'}
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 leading-tight text-balance">
               محاسبه‌گر قیمت خرید و فروش سخت‌افزار بر اساس مدل، وضعیت و درصد سلامت
             </h1>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              قطعات مورد نظر خود را انتخاب کنید، وضعیت هر قطعه را بین نو، در حد نو، دست دوم یا خراب مشخص نمایید و با تنظیم درصد سلامت، قیمت واقعی خرید و فروش به تومان و دلار را ببینید.
+              قطعات مورد نظر خود را انتخاب، اضافه یا حذف کنید، وضعیت هر قطعه (نو، در حد نو، دست دوم یا خراب) و درصد سلامت را تنظیم نمایید و با وارد کردن نرخ روز دلار، قیمت تومانی و دلاری را ببینید.
             </p>
           </div>
 
@@ -175,10 +209,16 @@ export default function App() {
                 <span>بازه خرید منطقی (خریدار حرفه‌ای)</span>
                 <DollarSign className="w-4 h-4 text-slate-400" />
               </div>
-              <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900">
-                {formatToman(summary.buyTomanMin)} – {formatToman(summary.buyTomanMax)}
-                <span className="text-xs font-normal text-slate-500 mr-1">تومان</span>
-              </div>
+              {hasRate && summary.buyTomanMin !== null && summary.buyTomanMax !== null ? (
+                <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900">
+                  {formatToman(summary.buyTomanMin)} – {formatToman(summary.buyTomanMax)}
+                  <span className="text-xs font-normal text-slate-500 mr-1">تومان</span>
+                </div>
+              ) : (
+                <div className="text-sm font-semibold text-amber-700">
+                  نرخ دلار را در کادر پایین تایپ کنید
+                </div>
+              )}
               <div className="text-xs font-mono-num text-slate-500">
                 معادل {formatUsd(summary.finalBuyUsdMin)} تا {formatUsd(summary.finalBuyUsdMax)} دلار
               </div>
@@ -189,10 +229,16 @@ export default function App() {
                 <span>بازه فروش منصفانه (مصرف‌کننده)</span>
                 <TrendingUp className="w-4 h-4 text-teal-600" />
               </div>
-              <div className="text-lg sm:text-xl font-bold font-mono-num text-teal-800">
-                {formatToman(summary.sellTomanMin)} – {formatToman(summary.sellTomanMax)}
-                <span className="text-xs font-normal text-slate-500 mr-1">تومان</span>
-              </div>
+              {hasRate && summary.sellTomanMin !== null && summary.sellTomanMax !== null ? (
+                <div className="text-lg sm:text-xl font-bold font-mono-num text-teal-800">
+                  {formatToman(summary.sellTomanMin)} – {formatToman(summary.sellTomanMax)}
+                  <span className="text-xs font-normal text-slate-500 mr-1">تومان</span>
+                </div>
+              ) : (
+                <div className="text-sm font-semibold text-amber-700">
+                  نرخ دلار را در کادر پایین تایپ کنید
+                </div>
+              )}
               <div className="text-xs font-mono-num text-slate-500">
                 معادل {formatUsd(summary.sellUsdMin)} تا {formatUsd(summary.sellUsdMax)} دلار
               </div>
@@ -203,10 +249,17 @@ export default function App() {
                 <span>فاصله میانه خرید تا فروش</span>
                 <Cpu className="w-4 h-4 text-slate-400" />
               </div>
-              <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900">
-                {formatToman(spreadToman)}
-                <span className="text-xs font-normal text-slate-500 mr-1">تومان</span>
-              </div>
+              {spreadToman !== null ? (
+                <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900">
+                  {formatToman(spreadToman)}
+                  <span className="text-xs font-normal text-slate-500 mr-1">تومان</span>
+                </div>
+              ) : (
+                <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900">
+                  {formatUsd(Math.max(0, avgSellUsd - avgBuyUsd))}
+                  <span className="text-xs font-normal text-slate-500 mr-1">دلار</span>
+                </div>
+              )}
               <div className="text-xs font-mono-num text-slate-500">
                 حدود {spreadPct}٪ حاشیه معامله و پوشش ریسک
               </div>
@@ -268,7 +321,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <span>
-            محاسبه قیمت بر اساس مدل قطعه، وضعیت (نو تا خراب)، درصد سلامت و نرخ دلار آزاد انجام می‌شود.
+            محاسبه قیمت بر اساس مدل قطعه، وضعیت (نو تا خراب)، درصد سلامت و نرخ دلار تایپ‌شده انجام می‌شود.
           </span>
           <span>
             قیمت نهایی منوط به تست حضوری سلامت، دمای پردازنده/گرافیک و سلامت دیسک‌هاست.

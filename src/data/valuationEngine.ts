@@ -10,11 +10,31 @@ import {
 import { HARDWARE_CATALOG } from './hardwareCatalog';
 
 export const DEFAULT_SETTINGS: ValuationSettings = {
-  usdRateToman: 292000,
+  usdRateInput: '',
+  usdRateToman: null,
   bundleDiscountPct: 5,
 };
 
-export function toToman(usd: number, rate: number): number {
+export function normalizeDigits(input: string): string {
+  const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
+  const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
+  return input
+    .replace(/[۰-۹]/g, (d) => String(persianDigits.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String(arabicDigits.indexOf(d)))
+    .replace(/[^0-9]/g, '');
+}
+
+export function parseUsdRate(rawInput: string): number | null {
+  const normalized = normalizeDigits(rawInput);
+  if (!normalized) return null;
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num;
+}
+
+export function toToman(usd: number, rate: number | null): number | null {
+  if (rate === null || rate <= 0) return null;
+  if (usd <= 0) return 0;
   return Math.round((usd * rate) / 10000) * 10000;
 }
 
@@ -68,7 +88,6 @@ function calculateMultipliers(
   }
 
   if (condition === 'used') {
-    // At 85% health -> ~1.00; drops steadily as health falls below 85%
     const buyScale = Math.max(0.35, Math.min(1.06, 0.32 + 0.8 * (h / 100)));
     const sellScale = Math.max(0.4, Math.min(1.06, 0.36 + 0.75 * (h / 100)));
     return {
@@ -77,7 +96,6 @@ function calculateMultipliers(
     };
   }
 
-  // 'broken': scrap / repair parts value
   const salvageFactor = brokenRatio * (0.4 + 0.6 * (Math.min(h, 60) / 60));
   return {
     buyMult: Math.max(0.02, salvageFactor),
@@ -216,7 +234,7 @@ export function evaluateParts(
     } else if (psuRatedWatts > 0 && estimatedPeakWatts > psuRatedWatts * 0.72) {
       hasCriticalWarning = estimatedPeakWatts > psuRatedWatts * 0.85;
       compatibilityWarnings.push(
-        `حاشیه توان پاور لب‌مرز است: مصرف پیک سیستم ~${estimatedPeakWatts} وات در برابر پاور ${psuRatedWatts} وات (به‌ویژه در صورت کارکرد بالا افت خازن ریسک خاموشی دارد).`
+        `حاشیه توان پاور لب‌مرز است: مصرف پیک سیستم ~${estimatedPeakWatts} وات در برابر پاور ${psuRatedWatts} وات.`
       );
     }
   }
@@ -289,10 +307,10 @@ export function evaluateParts(
 function buildInsights(
   activeRows: EvaluatedPartRow[],
   settings: ValuationSettings,
-  buyTomanMin: number,
-  buyTomanMax: number,
-  sellTomanMin: number,
-  sellTomanMax: number,
+  buyTomanMin: number | null,
+  buyTomanMax: number | null,
+  sellTomanMin: number | null,
+  sellTomanMax: number | null,
   buyUsdMin: number,
   buyUsdMax: number,
   sellUsdMin: number,
@@ -305,7 +323,18 @@ function buildInsights(
 ): ExpertInsight[] {
   const brokenCount = activeRows.filter((r) => r.condition === 'broken').length;
   const newCount = activeRows.filter((r) => r.condition === 'new' || r.condition === 'like_new').length;
-  const topPart = [...activeRows].sort((a, b) => b.sellTomanMax - a.sellTomanMax)[0];
+  const topPart = [...activeRows].sort((a, b) => b.sellUsdMax - a.sellUsdMax)[0];
+  const rate = settings.usdRateToman;
+
+  const buyText =
+    buyTomanMin !== null && buyTomanMax !== null
+      ? `${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان`
+      : 'در انتظار وارد کردن نرخ دلار';
+
+  const sellText =
+    sellTomanMin !== null && sellTomanMax !== null
+      ? `${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان`
+      : 'در انتظار وارد کردن نرخ دلار';
 
   return [
     {
@@ -334,7 +363,7 @@ function buildInsights(
       summary: `میانگین سلامت ثبت‌شده برای مجموعه انتخابی ${avgHealth}٪ است (${brokenCount} قطعه خراب و ${newCount} قطعه نو یا در حد نو).`,
       keyPoints: [
         brokenCount > 0
-          ? `وجود ${brokenCount} قطعه خراب ریسک عیب پنهان در سایر بخش‌ها (به‌خصوص مادربرد و پاور) را بالا می‌برد؛ تست با قطعه سالم جایگزین الزامی است.`
+          ? `وجود ${brokenCount} قطعه خراب ریسک عیب پنهان در سایر بخش‌ها را بالا می‌برد؛ تست با قطعه سالم جایگزین الزامی است.`
           : 'هیچ قطعه خرابی در سبد انتخابی نیست، با این حال تست فشار دما و سلامت دیسک‌ها قبل از تسویه حساب واجب است.',
         'کاهش سلامت زیر ۸۰٪ در دیسک‌های ذخیره‌سازی (HDD/SSD) یا کارت گرافیک مستقیماً افت قیمت شدید ایجاد می‌کند.',
         'برای قطعات کارکرده بالای ۳ سال، تعویض خمیر سیلیکون پردازنده و گرافیک در هزینه نگهداری لحاظ شود.',
@@ -347,10 +376,10 @@ function buildInsights(
       roleTitle: 'دلال و واردکننده قطعات',
       groupLabel: 'وزن قیمتی و عرضه بازار',
       summary: topPart
-        ? `بیشترین وزن ریالی این سبد مربوط به «${topPart.displayName}» است و نوسان عرضه این قطعه در بازار استوک جهت قیمت کل معامله را تعیین می‌کند.`
+        ? `بیشترین وزن قیمتی این سبد مربوط به «${topPart.displayName}» است و نوسان عرضه این قطعه در بازار استوک جهت قیمت کل معامله را تعیین می‌کند.`
         : 'قطعه‌ای برای تحلیل بازار انتخاب نشده است.',
       keyPoints: [
-        'قطعات نو و در حد نو با جعبه و گارانتی شرکتی معتبر در ایران سریع‌تر با نرخ نزدیک به کف قیمت وارداتی جایگزین می‌شوند.',
+        'قطعات نو و در حد نو با جعبه و گارانتی شرکتی معتبر در ایران سریع‌تر با نرخ وارداتی جایگزین می‌شوند.',
         'قطعات خراب و اوراقی صرفاً برای تعمیرکاران برد و تأمین قطعات یدکی (هیت‌سینک، فن، چیپ حافظه) ارزش معامله دارند.',
         'در معاملات چندقطعه‌ای، فروش تکی قطعات پرفروش مثل کارت گرافیک و مانیتور حاشیه سود بالاتری از فروش یکجا دارد.',
       ],
@@ -361,25 +390,29 @@ function buildInsights(
       id: 'fx',
       roleTitle: 'صراف و تحلیل‌گر نرخ ارز',
       groupLabel: 'تسعیر دلار و ریال',
-      summary: `تمامی مبالغ این سبد با نرخ دلار آزاد ${formatToman(settings.usdRateToman)} تومان (${formatToman(settings.usdRateToman * 10)} ریال) و ضریب وضعیت هر قطعه محاسبه شده است.`,
+      summary: rate
+        ? `تمامی مبالغ این سبد با نرخ دلار آزاد ${formatToman(rate)} تومان (${formatToman(rate * 10)} ریال) و ضریب وضعیت هر قطعه محاسبه شده است.`
+        : 'نرخ دلار هنوز توسط کاربر وارد نشده است؛ در حال حاضر ارزش دلاری دقیق قطعات نمایش داده می‌شود و به محض وارد کردن نرخ دلار، معادل تومانی و ریالی محاسبه خواهد شد.',
       keyPoints: [
-        `فرمول تبدیل: ارزش دلاری تعدیل‌شده (بر اساس وضعیت و درصد سلامت) × ${formatToman(settings.usdRateToman)} تومان.`,
-        `جمع خرید دلاری: ${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)} (معادل ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان).`,
-        `جمع فروش مصرف‌کننده: ${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)} (معادل ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان).`,
+        rate
+          ? `فرمول تبدیل: ارزش دلاری تعدیل‌شده × ${formatToman(rate)} تومان.`
+          : 'فرمول تبدیل: ارزش دلاری تعدیل‌شده × نرخ دلاری که در کادر بالا تایپ می‌کنید.',
+        `جمع خرید دلاری: ${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)} (${buyText}).`,
+        `جمع فروش مصرف‌کننده: ${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)} (${sellText}).`,
       ],
-      verdictBadgeText: `دلار ${formatToman(settings.usdRateToman)} ت`,
-      verdictTone: 'nominal',
+      verdictBadgeText: rate ? `دلار ${formatToman(rate)} ت` : 'نرخ دلار وارد نشده',
+      verdictTone: rate ? 'nominal' : 'warning',
     },
     {
       id: 'buyer',
       roleTitle: 'خریدار حرفه‌ای',
       groupLabel: 'چانه‌زنی و مدیریت ریسک',
-      summary: `با اعمال ${settings.bundleDiscountPct}٪ تخفیف معامله یکجا، سقف منطقی خرید برای این ترکیب ${formatToman(buyTomanMax)} تومان است.`,
+      summary: `با اعمال ${settings.bundleDiscountPct}٪ تخفیف معامله یکجا، بازه منطقی خرید ${buyText} (${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)}) است.`,
       keyPoints: [
-        `کف و سقف خرید پیشنهادی: ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان.`,
+        `کف و سقف خرید پیشنهادی: ${buyText}.`,
         brokenCount > 0
           ? 'برای قطعات خراب فقط ارزش اسقاط/اوراقی پرداخت کنید و ریسک غیرقابل‌تعمیر بودن کامل آن‌ها را در نظر بگیرید.'
-          : 'از هر قطعه با سلامت زیر ۸۵٪ یا بدون جعبه و گارانتی، ابزار چانه‌زنی برای نزدیک شدن به کف بازه خرید استفاده کنید.',
+          : 'از هر قطعه با سلامت زیر ۸۵٪ یا بدون جعبه و گارانتی، برای نزدیک شدن به کف بازه خرید چانه‌زنی کنید.',
         'هزینه‌های جانبی پس از خرید (سرویس پاور، تعویض خمیر یا ارتقای رم/SSD) را پیش از پیشنهاد قیمت نهایی کسر کنید.',
       ],
       verdictBadgeText: 'مبنای چانه‌زنی خرید',
@@ -389,7 +422,7 @@ function buildInsights(
       id: 'seller',
       roleTitle: 'فروشنده لوازم کامپیوتری',
       groupLabel: 'فروش مصرف‌کننده نهایی',
-      summary: `بازه فروش منصفانه به مصرف‌کننده در دیوار یا فروشگاه برای این ترکیب ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان برآورد می‌شود.`,
+      summary: `بازه فروش منصفانه به مصرف‌کننده در دیوار یا فروشگاه برای این ترکیب ${sellText} (${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)}) برآورد می‌شود.`,
       keyPoints: [
         'قطعات «نو» و «در حد نو» با درصد سلامت بالای ۹۰٪ سریع‌ترین نقدشوندگی را بین خریداران خانگی دارند.',
         'برای رسیدن به سقف قیمت فروش، ارائه مهلت تست ۲۴ تا ۴۸ ساعته و تصویر تست سلامت نرم‌افزاری بسیار مؤثر است.',
@@ -404,10 +437,12 @@ function buildInsights(
       id: 'lead',
       roleTitle: 'کارشناس ارشد قیمت‌گذاری',
       groupLabel: 'حکم نهایی تیم ۶ نفره',
-      summary: `نتیجه ارزیابی ${activeRows.length} قطعه فعال با میانگین سلامت ${avgHealth}٪ و نرخ دلار ${formatToman(settings.usdRateToman)} تومان نهایی شد.`,
+      summary: rate
+        ? `نتیجه ارزیابی ${activeRows.length} قطعه فعال با میانگین سلامت ${avgHealth}٪ و نرخ دلار ${formatToman(rate)} تومان نهایی شد.`
+        : `نتیجه ارزیابی دلاری ${activeRows.length} قطعه فعال با میانگین سلامت ${avgHealth}٪ آماده است؛ برای دریافت جمع تومانی نرخ دلار روز را تایپ کنید.`,
       keyPoints: [
-        `بازه خرید نقدی / همکار: ${formatToman(buyTomanMin)} تا ${formatToman(buyTomanMax)} تومان (${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)}).`,
-        `بازه فروش مصرف‌کننده نهایی: ${formatToman(sellTomanMin)} تا ${formatToman(sellTomanMax)} تومان (${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)}).`,
+        `بازه خرید نقدی / همکار: ${buyText} (${formatUsd(buyUsdMin)} تا ${formatUsd(buyUsdMax)}).`,
+        `بازه فروش مصرف‌کننده نهایی: ${sellText} (${formatUsd(sellUsdMin)} تا ${formatUsd(sellUsdMax)}).`,
         hasCritical
           ? 'تأکید کارشناس ارشد: قبل از انجام معامله، هشدارهای قرمز فنی (قطعات خراب، پاور یا عدم تطابق سوکت) حتماً برطرف یا در قیمت تعدیل شود.'
           : 'شرایط فنی سبد قابل قبول است و قیمت‌ها با تست حضوری سلامت کاملاً قابلیت معامله دارند.',

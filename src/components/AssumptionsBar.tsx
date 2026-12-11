@@ -1,5 +1,5 @@
 import { RotateCcw } from 'lucide-react';
-import { formatToman } from '../data/valuationEngine';
+import { formatRial, formatToman, normalizeDigits, parseUsdRate } from '../data/valuationEngine';
 import { PartCondition, ValuationSettings } from '../types/hardware';
 
 interface AssumptionsBarProps {
@@ -9,14 +9,22 @@ interface AssumptionsBarProps {
   onResetAll: () => void;
 }
 
-const RATE_PRESETS = [270000, 292000, 310000, 330000];
-
 export function AssumptionsBar({
   settings,
   onChangeSettings,
   onApplyBulkCondition,
   onResetAll,
 }: AssumptionsBarProps) {
+  const handleRateChange = (raw: string) => {
+    const cleaned = normalizeDigits(raw);
+    const parsed = parseUsdRate(cleaned);
+    onChangeSettings({
+      ...settings,
+      usdRateInput: cleaned,
+      usdRateToman: parsed,
+    });
+  };
+
   return (
     <section
       id="assumptions"
@@ -26,10 +34,10 @@ export function AssumptionsBar({
       <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100">
         <div>
           <h2 id="assumptions-heading" className="text-lg font-bold text-slate-900">
-            تنظیمات نرخ ارز و اعمال سریع وضعیت
+            نرخ آزاد دلار و تنظیمات سریع
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            نرخ دلار مبنا را وارد کنید یا وضعیت تمام قطعات را یکجا تغییر دهید؛ همچنین می‌توانید هر قطعه را جداگانه در جدول پایین تنظیم کنید.
+            نرخ روز دلار را به تومان تایپ کنید تا تمام مبالغ تومانی و ریالی بلافاصله محاسبه شوند.
           </p>
         </div>
 
@@ -44,49 +52,45 @@ export function AssumptionsBar({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-5">
-        {/* USD Exchange Rate */}
-        <div className="flex flex-col gap-2.5">
+        {/* Empty-by-default USD Exchange Rate Input */}
+        <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="usd-rate-input" className="text-sm font-semibold text-slate-800">
-              نرخ دلار آزاد مبنا (تومان)
+              نرخ آزاد دلار (تومان)
             </label>
-            <span className="font-mono-num text-xs font-semibold text-teal-700">
-              {formatToman(settings.usdRateToman)} تومان
-            </span>
+            {settings.usdRateToman ? (
+              <span className="font-mono-num text-xs font-semibold text-teal-700">
+                {formatToman(settings.usdRateToman)} تومان
+              </span>
+            ) : (
+              <span className="text-xs font-semibold text-amber-700">خالی · منتظر ورود نرخ</span>
+            )}
           </div>
 
           <input
             id="usd-rate-input"
-            type="number"
-            min={50000}
-            max={900000}
-            step={1000}
-            value={settings.usdRateToman}
-            onChange={(e) => {
-              const val = Number(e.target.value);
-              if (!Number.isNaN(val) && val >= 50000) {
-                onChangeSettings({ ...settings, usdRateToman: val });
-              }
-            }}
-            className="w-full px-3.5 py-2 text-sm font-mono-num text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600"
+            type="text"
+            inputMode="numeric"
+            dir="ltr"
+            placeholder="مثلاً 292000"
+            value={settings.usdRateInput}
+            onChange={(e) => handleRateChange(e.target.value)}
+            className={`w-full px-3.5 py-2.5 text-sm font-mono-num text-slate-900 rounded-lg border focus:outline-none focus:ring-2 ${
+              settings.usdRateToman
+                ? 'bg-slate-50 border-slate-300 focus:ring-teal-600 focus:border-teal-600'
+                : 'bg-amber-50/50 border-amber-300 focus:ring-amber-500 focus:border-amber-500'
+            }`}
           />
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {RATE_PRESETS.map((rate) => (
-              <button
-                key={rate}
-                type="button"
-                onClick={() => onChangeSettings({ ...settings, usdRateToman: rate })}
-                className={`px-2.5 py-1 text-xs font-mono-num rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  settings.usdRateToman === rate
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
-                }`}
-              >
-                {formatToman(rate)}
-              </button>
-            ))}
-          </div>
+          <p className="text-xs text-slate-500">
+            {settings.usdRateToman ? (
+              <span className="font-mono-num">
+                معادل {formatRial(settings.usdRateToman)} ریال برای هر ۱ دلار آمریکا
+              </span>
+            ) : (
+              'عدد نرخ دلار امروز را به تومان (با کیبورد فارسی یا انگلیسی) تایپ کنید.'
+            )}
+          </p>
         </div>
 
         {/* Bundle Discount */}
@@ -109,7 +113,7 @@ export function AssumptionsBar({
             ))}
           </div>
           <p className="text-xs text-slate-500">
-            برای معاملات خرید کل سیستم به‌صورت یکجا، معمولاً ۵ تا ۱۰ درصد کسر ریسک لحاظ می‌شود.
+            برای خرید کل قطعات یکجا معمولاً ۵ تا ۱۰ درصد تخفیف ریسک لحاظ می‌شود.
           </p>
         </div>
 
@@ -136,7 +140,7 @@ export function AssumptionsBar({
             ))}
           </div>
           <p className="text-xs text-slate-500">
-            با کلیک روی هر گزینه، وضعیت و سلامت تمام قطعات جدول زیر یکجا تغییر می‌کند.
+            وضعیت و سلامت تمام ردیف‌های جدول پایین را با یک کلیک تغییر می‌دهد.
           </p>
         </div>
       </div>

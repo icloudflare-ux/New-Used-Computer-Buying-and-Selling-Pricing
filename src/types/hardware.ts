@@ -9,12 +9,24 @@ export type PartCategory =
   | 'hdd'
   | 'psu'
   | 'monitor'
+  | 'cooling'
   | 'peripheral'
   | 'case'
   | 'other';
 
-export type SocketPlatform = 'lga1150' | 'lga1151' | 'lga1151v2' | 'lga1200' | 'lga1700' | 'am4' | 'any';
-export type MemoryType = 'ddr3' | 'ddr4' | 'any';
+export type SocketPlatform =
+  | 'lga1155'
+  | 'lga1150'
+  | 'lga1151'
+  | 'lga1151v2'
+  | 'lga1200'
+  | 'lga1700'
+  | 'am4'
+  | 'am5'
+  | 'x99'
+  | 'any';
+
+export type MemoryType = 'ddr3' | 'ddr4' | 'ddr5' | 'any';
 
 export interface CatalogModel {
   id: string;
@@ -23,9 +35,7 @@ export interface CatalogModel {
   specLabel: string;
   baseUsedBuyUsd: [number, number];
   baseUsedSellUsd: [number, number];
-  /** Multiplier relative to baseUsed when condition is 'new' */
   newMultiplier?: number;
-  /** Salvage value ratio when condition is 'broken' */
   brokenRatio?: number;
   estimatedWatts: number;
   psuRatedWatts?: number;
@@ -53,17 +63,18 @@ export interface EvaluatedPartRow extends SelectedPartRow {
   buyUsdMax: number;
   sellUsdMin: number;
   sellUsdMax: number;
-  buyTomanMin: number;
-  buyTomanMax: number;
-  sellTomanMin: number;
-  sellTomanMax: number;
+  buyTomanMin: number | null;
+  buyTomanMax: number | null;
+  sellTomanMin: number | null;
+  sellTomanMax: number | null;
   estimatedWatts: number;
   riskLevel: 'nominal' | 'warning' | 'critical';
   riskNote: string;
 }
 
 export interface ValuationSettings {
-  usdRateToman: number;
+  usdRateInput: string;
+  usdRateToman: number | null;
   bundleDiscountPct: number;
 }
 
@@ -102,10 +113,10 @@ export interface ValuationSummary {
   finalBuyUsdMax: number;
   sellUsdMin: number;
   sellUsdMax: number;
-  buyTomanMin: number;
-  buyTomanMax: number;
-  sellTomanMin: number;
-  sellTomanMax: number;
+  buyTomanMin: number | null;
+  buyTomanMax: number | null;
+  sellTomanMin: number | null;
+  sellTomanMax: number | null;
   estimatedPeakWatts: number;
   psuRatedWatts: number;
   compatibilityWarnings: string[];
