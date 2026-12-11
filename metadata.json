@@ -1,0 +1,6 @@
+{
+  "name": "کارشناس ارزیابی و قیمت‌گذاری سخت‌افزار",
+  "description": "سامانه تخصصی ارزیابی فنی، عیب‌یابی و قیمت‌گذاری خرید و فروش قطعات و سیستم‌های کامپیوتری دست‌دوم در بازار ایران با نرخ لحظه‌ای دلار.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
